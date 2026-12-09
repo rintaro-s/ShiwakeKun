@@ -1,0 +1,15 @@
+lane M6  mu=0.35  rpm=30  screws=24  sim 108s  wall 220s
+correct 1/24   max disc lag 760.2 deg (torque limit 0.1 N*m)
+  L=   6  expect     -9  ->  43-47, 28-32
+  L=   8  expect     -9  ->  28-32, bin@11
+  L=  10  expect  10-14  ->  10-14, bin@2
+  L=  12  expect  10-14  ->  bin@-3, none
+  L=  16  expect  15-18  ->  bin@26, bin@11
+  L=  20  expect  19-22  ->  bin@-1, bin@2
+  L=  25  expect  23-27  ->  none, bin@-1
+  L=  30  expect  28-32  ->  bin@4, bin@6
+  L=  35  expect  33-37  ->  bin@0, bin@2
+  L=  40  expect  38-42  ->  bin@4, none
+  L=  45  expect  43-47  ->  bin@2, bin@2
+  L=  50  expect    48+  ->  none, bin@2
+recorded ../viewer/simdata/M6_floor.json 3241 frames

@@ -1,0 +1,310 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>レーン物理シミュレーション再生（MuJoCo）</title>
+<style>
+  html, body { margin:0; height:100%; overflow:hidden; background:#eceae6; font-family:-apple-system,"Hiragino Sans","Noto Sans JP",sans-serif; }
+  #gl { position:absolute; inset:0; width:100%; height:100%; display:block; cursor:grab; }
+  #panel { position:absolute; left:12px; top:12px; width:310px; background:#fffffff2; border:1px solid #ccc; border-radius:10px;
+           padding:12px 14px; font-size:13px; color:#222; box-shadow:0 2px 10px #0002; max-height:calc(100% - 90px); overflow:auto; }
+  #panel.min > *:not(#fold) { display:none; } #panel.min { width:auto; padding:6px; }
+  #fold { position:absolute; right:8px; top:8px; }
+  h1 { font-size:15px; margin:0 0 8px; padding-right:28px; }
+  button { font-size:12.5px; padding:4px 9px; margin:2px 2px 2px 0; border:1px solid #bbb; background:#fff; border-radius:6px; cursor:pointer; }
+  button.on { background:#2f7de1; color:#fff; border-color:#2f7de1; }
+  .sec { margin:10px 0 4px; font-weight:bold; font-size:12.5px; color:#555; }
+  label { display:block; margin:3px 0; }
+  table { border-collapse:collapse; font-size:11.5px; font-variant-numeric:tabular-nums; width:100%; }
+  td, th { border:1px solid #ddd; padding:1px 4px; text-align:left; }
+  th { background:#f3f3f3; font-weight:normal; }
+  .ok { color:#1d8a3a; } .ng { color:#d02a1a; font-weight:bold; }
+  #bar { position:absolute; left:12px; right:12px; bottom:12px; background:#fffffff2; border:1px solid #ccc; border-radius:10px; padding:8px 12px;
+         display:flex; gap:10px; align-items:center; font-size:13px; }
+  #seek { flex:1; }
+  #time { font-variant-numeric:tabular-nums; min-width:150px; }
+  #warn { position:absolute; top:14px; left:50%; transform:translateX(-50%); background:#d02a1a; color:#fff; padding:6px 14px; border-radius:8px;
+          font-size:14px; font-weight:bold; display:none; }
+  #loading { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; font-size:16px; color:#555; }
+  .note { font-size:11.5px; color:#666; line-height:1.55; }
+</style>
+</head>
+<body>
+<canvas id="gl"></canvas>
+<div id="loading">読み込み中…</div>
+<div id="warn"></div>
+<div id="panel">
+  <button id="fold" title="パネルをたたむ">≡</button>
+  <h1>レーン物理シミュレーション再生</h1>
+  <div class="note">MuJoCo で物理計算した結果の再生です（摩擦・重力・接触あり）。ビンに落ちたネジは消えます。</div>
+  <div class="sec">データ</div>
+  <div id="sets"></div>
+  <div id="desc" class="note"></div>
+  <div class="sec">表示</div>
+  <label><input type="checkbox" id="gFence" checked> フェンスを半透明に</label>
+  <label><input type="checkbox" id="gFloor"> 床（固定床）を半透明に</label>
+  <label><input type="checkbox" id="gDisc"> 円盤を半透明に</label>
+  <div class="sec">視点</div>
+  <button data-v="side">斜め</button><button data-v="top">真上</button><button data-v="low">横（床の高さ）</button>
+  <div class="sec">結果（いまの時点まで）</div>
+  <div id="score"></div>
+  <div id="log" style="margin-top:6px"></div>
+</div>
+<div id="bar">
+  <button id="play" class="on">一時停止</button>
+  <select id="spd"><option value="0.25">0.25倍</option><option value="0.5">0.5倍</option><option value="1">1倍</option><option value="2" selected>2倍</option><option value="4">4倍</option><option value="8">8倍</option></select>
+  <input id="seek" type="range" min="0" max="1000" value="0">
+  <span id="time"></span>
+</div>
+<script>
+"use strict";
+const SETS = [
+  { file: 'simdata/M3_floor.json', label: 'M3 今の設計（固定床）', desc: '円盤の下に固定された段付きの床。長いネジは先端が床の坂で横に押され、スリットの中で傾いて引っかかる。' },
+  { file: 'simdata/M3_pads.json', label: 'M3 改良（カム駆動パッド）', desc: 'スリットごとのパッドが円盤と一緒に回り、固定カムで上下する。先端がこすれないので真上に持ち上がる。' },
+  { file: 'simdata/M6_floor.json', label: 'M6 今の設計（固定床）', desc: '' },
+  { file: 'simdata/M6_pads.json', label: 'M6 改良（カム駆動パッド）', desc: '' },
+];
+const D2R = Math.PI / 180;
+// ---------------------------------------------------------------- math
+const M = {
+  id: () => new Float32Array([1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1]),
+  mul(a, b) { const o = new Float32Array(16); for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) { let s = 0; for (let k = 0; k < 4; k++) s += a[k * 4 + j] * b[i * 4 + k]; o[i * 4 + j] = s; } return o; },
+  T(x, y, z) { const m = M.id(); m[12] = x; m[13] = y; m[14] = z; return m; },
+  S(x, y, z) { const m = M.id(); m[0] = x; m[5] = y; m[10] = z; return m; },
+  RZ(a) { const c = Math.cos(a), s = Math.sin(a), m = M.id(); m[0] = c; m[1] = s; m[4] = -s; m[5] = c; return m; },
+  Q(w, x, y, z) {
+    const m = M.id();
+    m[0] = 1 - 2 * (y * y + z * z); m[1] = 2 * (x * y + w * z); m[2] = 2 * (x * z - w * y);
+    m[4] = 2 * (x * y - w * z); m[5] = 1 - 2 * (x * x + z * z); m[6] = 2 * (y * z + w * x);
+    m[8] = 2 * (x * z + w * y); m[9] = 2 * (y * z - w * x); m[10] = 1 - 2 * (x * x + y * y);
+    return m;
+  },
+  persp(fov, asp, n, f) { const t = 1 / Math.tan(fov / 2), m = new Float32Array(16); m[0] = t / asp; m[5] = t; m[10] = (f + n) / (n - f); m[11] = -1; m[14] = 2 * f * n / (n - f); return m; },
+  look(e, c, u) {
+    const sub = (p, q) => [p[0] - q[0], p[1] - q[1], p[2] - q[2]], nrm = v => { const l = Math.hypot(...v); return v.map(x => x / l); };
+    const cr = (p, q) => [p[1] * q[2] - p[2] * q[1], p[2] * q[0] - p[0] * q[2], p[0] * q[1] - p[1] * q[0]];
+    const z = nrm(sub(e, c)), x = nrm(cr(u, z)), y = cr(z, x);
+    return new Float32Array([x[0], y[0], z[0], 0, x[1], y[1], z[1], 0, x[2], y[2], z[2], 0,
+      -(x[0] * e[0] + x[1] * e[1] + x[2] * e[2]), -(y[0] * e[0] + y[1] * e[1] + y[2] * e[2]), -(z[0] * e[0] + z[1] * e[1] + z[2] * e[2]), 1]);
+  },
+};
+// ---------------------------------------------------------------- GL
+const cv = document.getElementById('gl');
+const gl = cv.getContext('webgl', { antialias: true });
+const VS = `attribute vec3 p; attribute vec3 n; uniform mat4 P, V, Mo; varying vec3 vn;
+void main(){ vn = mat3(Mo) * n; gl_Position = P * V * Mo * vec4(p,1.0); }`;
+const FS = `precision mediump float; varying vec3 vn; uniform vec4 col;
+void main(){ vec3 N = normalize(vn); if(!gl_FrontFacing) N = -N;
+ float d1 = max(dot(N, normalize(vec3(0.4,-0.6,0.8))),0.0), d2 = max(dot(N, normalize(vec3(-0.6,0.5,0.3))),0.0);
+ gl_FragColor = vec4(col.rgb * (0.38 + 0.62*d1 + 0.25*d2), col.a); }`;
+function sh(t, s) { const o = gl.createShader(t); gl.shaderSource(o, s); gl.compileShader(o); return o; }
+const prog = gl.createProgram(); gl.attachShader(prog, sh(gl.VERTEX_SHADER, VS)); gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, FS)); gl.linkProgram(prog); gl.useProgram(prog);
+const loc = { p: gl.getAttribLocation(prog, 'p'), n: gl.getAttribLocation(prog, 'n'), P: gl.getUniformLocation(prog, 'P'), V: gl.getUniformLocation(prog, 'V'), Mo: gl.getUniformLocation(prog, 'Mo'), col: gl.getUniformLocation(prog, 'col') };
+gl.enable(gl.DEPTH_TEST);
+function upload(tri) {      // tri: flat xyz list, 3 verts per triangle; flat normals
+  const n = tri.length / 9, buf = new Float32Array(n * 18);
+  for (let i = 0; i < n; i++) {
+    const o = i * 9, a = tri.slice(o, o + 9);
+    const ux = a[3] - a[0], uy = a[4] - a[1], uz = a[5] - a[2], wx = a[6] - a[0], wy = a[7] - a[1], wz = a[8] - a[2];
+    let nx = uy * wz - uz * wy, ny = uz * wx - ux * wz, nz = ux * wy - uy * wx; const l = Math.hypot(nx, ny, nz) || 1;
+    for (let k = 0; k < 3; k++) buf.set([a[k * 3], a[k * 3 + 1], a[k * 3 + 2], nx / l, ny / l, nz / l], (i * 3 + k) * 6);
+  }
+  const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, buf, gl.STATIC_DRAW);
+  return { buf: b, count: n * 3 };
+}
+function cylTris(seg = 18) {          // r 1, z -1..1
+  const t = [];
+  for (let i = 0; i < seg; i++) {
+    const a0 = i / seg * 2 * Math.PI, a1 = (i + 1) / seg * 2 * Math.PI, c0 = Math.cos(a0), s0 = Math.sin(a0), c1 = Math.cos(a1), s1 = Math.sin(a1);
+    t.push(c0, s0, -1, c1, s1, -1, c1, s1, 1, c0, s0, -1, c1, s1, 1, c0, s0, 1, 0, 0, 1, c0, s0, 1, c1, s1, 1, 0, 0, -1, c1, s1, -1, c0, s0, -1);
+  }
+  return t;
+}
+function boxTris() {
+  const v = [[-1,-1,-1],[1,-1,-1],[1,1,-1],[-1,1,-1],[-1,-1,1],[1,-1,1],[1,1,1],[-1,1,1]];
+  const f = [[0,2,1],[0,3,2],[4,5,6],[4,6,7],[0,1,5],[0,5,4],[1,2,6],[1,6,5],[2,3,7],[2,7,6],[3,0,4],[3,4,7]];
+  return f.flatMap(q => q.flatMap(i => v[i]));
+}
+const CYL = upload(cylTris()), BOX = upload(boxTris());
+function draw(mesh, model, rgb, a = 1) {
+  gl.bindBuffer(gl.ARRAY_BUFFER, mesh.buf);
+  gl.enableVertexAttribArray(loc.p); gl.vertexAttribPointer(loc.p, 3, gl.FLOAT, false, 24, 0);
+  gl.enableVertexAttribArray(loc.n); gl.vertexAttribPointer(loc.n, 3, gl.FLOAT, false, 24, 12);
+  gl.uniformMatrix4fv(loc.Mo, false, model); gl.uniform4f(loc.col, rgb[0], rgb[1], rgb[2], a);
+  gl.drawArrays(gl.TRIANGLES, 0, mesh.count);
+}
+function hsl(h, s, l) { h = ((h % 360) + 360) % 360 / 360; const f = n => { const k = (n + h * 12) % 12, a = s * Math.min(l, 1 - l); return l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1)); }; return [f(0), f(8), f(4)]; }
+const lenRGB = L => hsl(220 - (L - 6) / 44 * 230, 0.75, 0.5);
+
+// ---------------------------------------------------------------- scene from a recording
+let rec = null, groups = null;
+function buildScene(r) {
+  // merge all static geoms into one buffer per group (floor / fence / other), disc into one, pad into one (all pads equal)
+  const acc = { floor: [], fence: [], other: [], disc: [], pad: [] }, cols = {};
+  for (const g of r.geoms) {
+    let key;
+    if (g.body === 'static') key = g.rgba[0] > 0.8 && g.rgba[1] < 0.4 ? 'fence' : (g.rgba[0] > 0.7 ? 'floor' : 'other');
+    else if (g.body === 'disc') key = 'disc';
+    else if (g.body === 'pad0') key = 'pad';
+    else continue;
+    cols[key] = g.rgba;
+    const G = M.mul(M.T(...g.pos), M.Q(...g.quat));
+    let tri;
+    if (g.type === 7) { tri = []; for (const i of g.f) tri.push(g.v[i * 3], g.v[i * 3 + 1], g.v[i * 3 + 2]); }
+    else if (g.type === 5) { tri = cylTris(48).map((v, i) => v * (i % 3 === 2 ? g.size[1] : g.size[0])); }
+    else if (g.type === 6) { tri = boxTris().map((v, i) => v * g.size[i % 3]); }
+    else continue;
+    for (let i = 0; i < tri.length; i += 3) {
+      const x = tri[i], y = tri[i + 1], z = tri[i + 2];
+      acc[key].push(G[0] * x + G[4] * y + G[8] * z + G[12], G[1] * x + G[5] * y + G[9] * z + G[13], G[2] * x + G[6] * y + G[10] * z + G[14]);
+    }
+  }
+  const out = {};
+  for (const k in acc) if (acc[k].length) out[k] = { mesh: upload(acc[k]), rgb: cols[k] };
+  // bins (flat sectors at shelf level)
+  const bt = [];
+  const e = r.bin_edges, z = r.zd - 62;
+  for (let k = 0; k < e.length - 1; k++) {
+    const n = 12;
+    for (let j = 0; j < n; j++) {
+      const a0 = (e[k] + (e[k + 1] - e[k]) * j / n + 0.6 * (j === 0)) * D2R, a1 = (e[k] + (e[k + 1] - e[k]) * (j + 1) / n - 0.6 * (j === n - 1)) * D2R;
+      const p = (r_, a) => [r_ * Math.cos(a), r_ * Math.sin(a), z];
+      bt.push(k, [...p(55, a0), ...p(86, a0), ...p(86, a1), ...p(55, a0), ...p(86, a1), ...p(55, a1)]);
+    }
+  }
+  out.bins = [];
+  for (let k = 0; k < e.length - 1; k++) {
+    const tri = []; for (let i = 0; i < bt.length; i += 2) if (bt[i] === k) tri.push(...bt[i + 1]);
+    out.bins.push(upload(tri));
+  }
+  out.pads = r.geoms.filter(g => g.body.startsWith('pad')).map(g => M.mul(M.T(...g.bpos), M.Q(...g.bquat)));
+  out.padGeom = r.geoms.find(g => g.body === 'pad0');
+  return out;
+}
+
+// ---------------------------------------------------------------- playback state
+let t = 0, playing = true, speed = 2, cur = 0;
+const ghost = { fence: true, floor: false, disc: false };
+for (const [id, k] of [['gFence', 'fence'], ['gFloor', 'floor'], ['gDisc', 'disc']]) {
+  const el = document.getElementById(id); el.onchange = () => ghost[k] = el.checked;
+}
+document.getElementById('play').onclick = e => { playing = !playing; e.target.textContent = playing ? '一時停止' : '再生'; e.target.classList.toggle('on', playing); };
+document.getElementById('spd').onchange = e => speed = +e.target.value;
+document.getElementById('fold').onclick = () => document.getElementById('panel').classList.toggle('min');
+const seek = document.getElementById('seek');
+seek.oninput = () => { if (rec) t = seek.value / 1000 * tEnd(); };
+const tEnd = () => rec.frames[rec.frames.length - 1][0];
+function frameAt(time) {
+  const f = rec.frames; let lo = 0, hi = f.length - 1;
+  while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (f[mid][0] <= time) lo = mid; else hi = mid - 1; }
+  return f[lo];
+}
+// commanded disc angle (same profile as the simulation) -> lag = jam
+const ECC = 28 * Math.sin(10 * D2R);
+function cmdAngle(time) {
+  const phi = time * rec.rpm / 60 * 360, c = (phi + 90) / 360, n = Math.floor(c), f = (c - n) * 360 - 90;
+  let prog = 1; if (f < 90) prog = Math.min(1, Math.max(0, (Math.asin(ECC * Math.sin(f * D2R) / 28) / D2R + 5) / 15));
+  return 15 * (n + prog);
+}
+
+const setsEl = document.getElementById('sets');
+SETS.forEach((s, i) => { const b = document.createElement('button'); b.textContent = s.label; b.onclick = () => load(i); setsEl.appendChild(b); });
+async function load(i) {
+  cur = i;
+  [...setsEl.children].forEach((b, j) => b.classList.toggle('on', j === i));
+  document.getElementById('loading').style.display = 'flex';
+  document.getElementById('loading').textContent = '読み込み中…';
+  try {
+    rec = await (await fetch(SETS[i].file + '?' + Date.now())).json();
+  } catch (e) {
+    document.getElementById('loading').textContent = 'まだ記録がありません：' + SETS[i].file; rec = null; return;
+  }
+  groups = buildScene(rec);
+  document.getElementById('loading').style.display = 'none';
+  document.getElementById('desc').textContent = `${SETS[i].desc} 摩擦 μ=${rec.mu}、主軸 ${rec.rpm} rpm、ネジ ${rec.lengths.length} 本。`;
+  t = 0;
+}
+
+// ---------------------------------------------------------------- camera
+const VIEWS = { side: { yaw: -50, pitch: 30, dist: 330 }, top: { yaw: -90, pitch: 89, dist: 330 }, low: { yaw: -90, pitch: 3, dist: 330 } };
+let cam = { yaw: -50, pitch: 30, dist: 330, t: [0, 0, 92] }, goal = null;
+document.querySelectorAll('[data-v]').forEach(b => b.onclick = () => { goal = { ...VIEWS[b.dataset.v] }; });
+let drag = null;
+cv.addEventListener('contextmenu', e => e.preventDefault());
+cv.addEventListener('mousedown', e => { drag = { x: e.clientX, y: e.clientY, pan: e.button === 2 || e.shiftKey }; goal = null; });
+window.addEventListener('mouseup', () => drag = null);
+window.addEventListener('mousemove', e => {
+  if (!drag) return; const dx = e.clientX - drag.x, dy = e.clientY - drag.y; drag.x = e.clientX; drag.y = e.clientY;
+  if (drag.pan) { const s = cam.dist / 900, y = cam.yaw * D2R; cam.t[0] += Math.sin(y) * dx * s; cam.t[1] -= Math.cos(y) * dx * s; cam.t[2] += dy * s; }
+  else { cam.yaw -= dx * 0.35; cam.pitch = Math.max(-10, Math.min(89.5, cam.pitch + dy * 0.3)); }
+});
+cv.addEventListener('wheel', e => { e.preventDefault(); goal = null; cam.dist = Math.max(40, Math.min(2000, cam.dist * Math.exp(e.deltaY * 0.0012))); }, { passive: false });
+
+// ---------------------------------------------------------------- UI text
+function updatePanel(time) {
+  const ev = rec.events.filter(e => e[0] <= time);
+  let ok = 0, ng = 0;
+  const rows = ev.slice(-14).reverse().map(([te, i, kind, k]) => {
+    const L = rec.lengths[i], exp = rec.expect[i], good = kind === 'bin' && k === exp;
+    const got = kind === 'bin' && k >= 0 ? rec.bin_names[k] : ({ carried: '回収されず', lost: '落下', bin: 'ビンの外' }[kind] || kind);
+    return `<tr><td>${te.toFixed(1)}s</td><td style="color:rgb(${lenRGB(L).map(c => c * 255 | 0)})">■</td><td>M${rec.head_d === 5.5 ? 3 : rec.head_d === 10 ? 6 : ''}×${L}</td><td>${got}</td><td class="${good ? 'ok' : 'ng'}">${good ? '○' : '× 正しくは ' + rec.bin_names[exp]}</td></tr>`;
+  });
+  for (const [te, i, kind, k] of ev) (kind === 'bin' && k === rec.expect[i]) ? ok++ : ng++;
+  document.getElementById('score').innerHTML = `<b class="ok">正解 ${ok}</b>　<b class="${ng ? 'ng' : ''}">不正解 ${ng}</b>　未処理 ${rec.lengths.length - ok - ng}`;
+  document.getElementById('log').innerHTML = rows.length ? `<table><tr><th>時刻</th><th></th><th>ネジ</th><th>入ったビン</th><th>判定</th></tr>${rows.join('')}</table>` : '';
+}
+
+// ---------------------------------------------------------------- loop
+let last = null, uiT = 0;
+function frame(ts) {
+  const dt = last === null ? 0 : Math.min(0.1, (ts - last) / 1000); last = ts;
+  requestAnimationFrame(frame);
+  if (goal) { const f = 1 - Math.pow(0.001, dt); for (const k of ['yaw', 'pitch', 'dist']) cam[k] += (goal[k] - cam[k]) * f; }
+  const W = cv.clientWidth * devicePixelRatio, H = cv.clientHeight * devicePixelRatio;
+  if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
+  gl.viewport(0, 0, W, H); gl.clearColor(0.925, 0.918, 0.902, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  if (!rec) return;
+  if (playing) { t += dt * speed; if (t > tEnd()) t = tEnd(); }
+  const fr = frameAt(t);
+  const y = cam.yaw * D2R, p = cam.pitch * D2R;
+  const eye = [cam.t[0] + cam.dist * Math.cos(p) * Math.cos(y), cam.t[1] + cam.dist * Math.cos(p) * Math.sin(y), cam.t[2] + cam.dist * Math.sin(p)];
+  const P = M.persp(35 * D2R, W / H, 5, 5000);
+  const pe = document.getElementById('panel');
+  if (cv.clientWidth > 700 && !pe.classList.contains('min')) P[8] = -(pe.offsetWidth + 24) / cv.clientWidth;
+  gl.uniformMatrix4fv(loc.P, false, P); gl.uniformMatrix4fv(loc.V, false, M.look(eye, cam.t, [0, 0, 1]));
+  gl.disable(gl.BLEND); gl.depthMask(true);
+  const discM = M.RZ(fr[1] * D2R);
+  const later = [];
+  const put = (mesh, model, rgb, g) => g ? later.push([mesh, model, rgb]) : draw(mesh, model, rgb);
+  for (const k of ['floor', 'other', 'fence']) if (groups[k]) put(groups[k].mesh, M.id(), groups[k].rgb, ghost[k]);
+  if (groups.disc) put(groups.disc.mesh, discM, groups.disc.rgb, ghost.disc);
+  if (groups.pad) fr[2].forEach((z, i) => draw(groups.pad.mesh, M.mul(discM, M.mul(M.T(0, 0, z), groups.pads[i])), groups.pad.rgb));
+  groups.bins.forEach((b, k) => draw(b, M.id(), k % 2 ? [0.78, 0.83, 0.92] : [0.7, 0.77, 0.9]));
+  // screws
+  const hd = rec.head_d / 2, hh = rec.head_h / 2, sr = rec.shank_d / 2 - 0.05;
+  for (const s of fr[3]) {
+    const [i, x, y_, z, qw, qx, qy, qz] = s, L = rec.lengths[i];
+    const B = M.mul(M.T(x, y_, z), M.Q(qw, qx, qy, qz));
+    draw(CYL, M.mul(B, M.mul(M.T(0, 0, hh), M.S(hd, hd, hh))), lenRGB(L));
+    draw(CYL, M.mul(B, M.mul(M.T(0, 0, -L / 2), M.S(sr, sr, L / 2))), [0.62, 0.63, 0.67]);
+  }
+  gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false);
+  for (const [mesh, model, rgb] of later) draw(mesh, model, rgb, 0.22);
+  gl.depthMask(true);
+  uiT += dt;
+  if (uiT > 0.15) {
+    uiT = 0;
+    seek.value = t / tEnd() * 1000;
+    const lag = cmdAngle(t) - fr[1];
+    document.getElementById('time').textContent = `${t.toFixed(1)} / ${tEnd().toFixed(0)} 秒　円盤 ${(fr[1] % 360).toFixed(0)}°`;
+    const w = document.getElementById('warn');
+    if (lag > 4) { w.style.display = 'block'; w.textContent = `詰まり中：円盤が指令より ${lag.toFixed(0)}° 遅れています（輪ゴムが伸びている状態）`; }
+    else w.style.display = 'none';
+    updatePanel(t);
+  }
+}
+load(1);
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

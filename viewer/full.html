@@ -1,0 +1,325 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>ネジ仕分け機 v2 — 全工程 物理シミュレーション再生</title>
+<style>
+  html, body { margin:0; height:100%; overflow:hidden; background:#eceae6; font-family:-apple-system,"Hiragino Sans","Noto Sans JP",sans-serif; }
+  #gl { position:absolute; inset:0; width:100%; height:100%; display:block; cursor:grab; }
+  #panel { position:absolute; left:12px; top:12px; width:320px; background:#fffffff2; border:1px solid #ccc; border-radius:10px;
+           padding:12px 14px; font-size:13px; color:#222; box-shadow:0 2px 10px #0002; max-height:calc(100% - 90px); overflow:auto; }
+  #panel.min > *:not(#fold) { display:none; } #panel.min { width:auto; padding:6px; }
+  #fold { position:absolute; right:8px; top:8px; }
+  h1 { font-size:15px; margin:0 0 6px; padding-right:28px; }
+  button { font-size:12.5px; padding:4px 9px; margin:2px 2px 2px 0; border:1px solid #bbb; background:#fff; border-radius:6px; cursor:pointer; }
+  button.on { background:#2f7de1; color:#fff; border-color:#2f7de1; }
+  .sec { margin:10px 0 4px; font-weight:bold; font-size:12.5px; color:#555; }
+  label { display:block; margin:3px 0; }
+  table { border-collapse:collapse; font-size:11.5px; font-variant-numeric:tabular-nums; width:100%; }
+  td, th { border:1px solid #ddd; padding:1px 4px; text-align:left; }
+  th { background:#f3f3f3; font-weight:normal; }
+  .note { font-size:11.5px; color:#666; line-height:1.55; }
+  .ok { color:#1d8a3a; } .ng { color:#d02a1a; font-weight:bold; } .miss { color:#999; }
+  #bar { position:absolute; left:12px; right:12px; bottom:12px; background:#fffffff2; border:1px solid #ccc; border-radius:10px; padding:8px 12px;
+         display:flex; gap:10px; align-items:center; font-size:13px; }
+  #seek { flex:1; }
+  #time { font-variant-numeric:tabular-nums; min-width:170px; }
+  #loading { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; font-size:16px; color:#555; pointer-events:none; }
+  .sw { display:inline-block; width:10px; height:10px; border-radius:2px; margin-right:3px; vertical-align:-1px; }
+</style>
+</head>
+<body>
+<canvas id="gl"></canvas>
+<div id="loading">読み込み中…</div>
+<div id="panel">
+  <button id="fold" title="パネルをたたむ">≡</button>
+  <h1>全工程 物理シミュレーション再生</h1>
+  <div class="note">ホッパー → 階段リフター → 直径選別レール → シュート → 4レーン（長さ判定）。工程ごとに MuJoCo で物理計算し、前の工程の出力を次の工程の入力にしてつないでいます。ネジは工程を出ると消えます。</div>
+  <div class="sec">読み込んだ記録</div>
+  <div id="stages" class="note"></div>
+  <div class="sec">視点</div>
+  <div id="views"></div>
+  <div class="sec">表示</div>
+  <label>CAD の実形状 <select id="cad"><option value="ghost">半透明</option><option value="solid">不透明</option><option value="off">表示しない</option></select></label>
+  <label><input type="checkbox" id="simGeom" checked> 物理モデルの形状を表示</label>
+  <label>ネジの色 <select id="color"><option value="m">M サイズ</option><option value="L">長さ</option></select></label>
+  <div id="legend" class="note"></div>
+  <div class="sec">いまの時点までの結果</div>
+  <div id="summary"></div>
+</div>
+<div id="bar">
+  <button id="play" class="on">一時停止</button>
+  <select id="spd"><option value="0.5">0.5倍</option><option value="1">1倍</option><option value="2">2倍</option><option value="4" selected>4倍</option><option value="8">8倍</option><option value="16">16倍</option></select>
+  <input id="seek" type="range" min="0" max="1000" value="0">
+  <span id="time"></span>
+</div>
+<script>
+"use strict";
+const STAGE_FILES = [
+  ['lifter', 'ホッパー → リフター'], ['rail', '選別レール → シュート'],
+  ['lane_M3', 'レーン M3'], ['lane_M4', 'レーン M4'], ['lane_M5', 'レーン M5'], ['lane_M6', 'レーン M6'],
+];
+const D2R = Math.PI / 180;
+// ---- line shaft (mirrors sim/shaft.py) and CAD kinematics (same as viewer/index.html)
+const RPM = 30, YS = -35, ZS = 36, CRANK_R = 10.5, ROD_L = 82.5, MOTOR_Y = -3.5, MOTOR_Z = 36, RATIO = 30 / 12;
+const LEVER_R = 28, ECC = LEVER_R * Math.sin(10 * D2R);
+const LANE_POS = { M3: [135, 100], M5: [315, 100], M4: [185, -145], M6: [365, -145] };
+const shaftPhi = t => 180 + t * RPM * 6;
+function kin(phi) {
+  const a = phi * D2R, dy = -ECC * Math.sin(a), lev = Math.asin(dy / LEVER_R) / D2R;
+  const c = (phi - 90) / 360, n = Math.floor(c), f = (c - n) * 360 + 90;
+  let prog = 1;
+  if (f < 270) prog = Math.min(1, Math.max(0, (Math.asin(-ECC * Math.sin(f * D2R) / LEVER_R) / D2R + 5) / 15));
+  const ey = CRANK_R * Math.sin(a), ez = -CRANK_R * Math.cos(a);
+  const combDz = ez + Math.sqrt(ROD_L * ROD_L - ey * ey) - (-CRANK_R + ROD_L);
+  return { a, dy, lev, disc: 15 * (n + prog), ey, ez, combDz, strapTilt: Math.asin(ey / ROD_L) };
+}
+// ---- mat4
+const M = {
+  id: () => new Float32Array([1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1]),
+  mul(a, b) { const o = new Float32Array(16); for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) { let s = 0; for (let k = 0; k < 4; k++) s += a[k * 4 + j] * b[i * 4 + k]; o[i * 4 + j] = s; } return o; },
+  T(x, y, z) { const m = M.id(); m[12] = x; m[13] = y; m[14] = z; return m; },
+  S(x, y, z) { const m = M.id(); m[0] = x; m[5] = y; m[10] = z; return m; },
+  RX(a) { const c = Math.cos(a), s = Math.sin(a), m = M.id(); m[5] = c; m[6] = s; m[9] = -s; m[10] = c; return m; },
+  RZ(a) { const c = Math.cos(a), s = Math.sin(a), m = M.id(); m[0] = c; m[1] = s; m[4] = -s; m[5] = c; return m; },
+  Q(w, x, y, z) {
+    const m = M.id();
+    m[0] = 1 - 2 * (y * y + z * z); m[1] = 2 * (x * y + w * z); m[2] = 2 * (x * z - w * y);
+    m[4] = 2 * (x * y - w * z); m[5] = 1 - 2 * (x * x + z * z); m[6] = 2 * (y * z + w * x);
+    m[8] = 2 * (x * z + w * y); m[9] = 2 * (y * z - w * x); m[10] = 1 - 2 * (x * x + y * y);
+    return m;
+  },
+  about(R, x, y, z) { return M.mul(M.T(x, y, z), M.mul(R, M.T(-x, -y, -z))); },
+  persp(fov, asp, n, f) { const t = 1 / Math.tan(fov / 2), m = new Float32Array(16); m[0] = t / asp; m[5] = t; m[10] = (f + n) / (n - f); m[11] = -1; m[14] = 2 * f * n / (n - f); return m; },
+  look(e, c, u) {
+    const sub = (p, q) => [p[0] - q[0], p[1] - q[1], p[2] - q[2]], nrm = v => { const l = Math.hypot(...v); return v.map(x => x / l); };
+    const cr = (p, q) => [p[1] * q[2] - p[2] * q[1], p[2] * q[0] - p[0] * q[2], p[0] * q[1] - p[1] * q[0]];
+    const z = nrm(sub(e, c)), x = nrm(cr(u, z)), y = cr(z, x);
+    return new Float32Array([x[0], y[0], z[0], 0, x[1], y[1], z[1], 0, x[2], y[2], z[2], 0,
+      -(x[0] * e[0] + x[1] * e[1] + x[2] * e[2]), -(y[0] * e[0] + y[1] * e[1] + y[2] * e[2]), -(z[0] * e[0] + z[1] * e[1] + z[2] * e[2]), 1]);
+  },
+};
+// ---- GL
+const cv = document.getElementById('gl');
+const gl = cv.getContext('webgl', { antialias: true });
+gl.getExtension('OES_element_index_uint');
+const VS = `attribute vec3 p; attribute vec3 n; uniform mat4 P, V, Mo; varying vec3 vn;
+void main(){ vn = mat3(Mo) * n; gl_Position = P * V * Mo * vec4(p,1.0); }`;
+const FS = `precision mediump float; varying vec3 vn; uniform vec4 col;
+void main(){ vec3 N = normalize(vn); if(!gl_FrontFacing) N = -N;
+ float d1 = max(dot(N, normalize(vec3(0.4,-0.6,0.8))),0.0), d2 = max(dot(N, normalize(vec3(-0.6,0.5,0.3))),0.0);
+ gl_FragColor = vec4(col.rgb * (0.38 + 0.62*d1 + 0.25*d2), col.a); }`;
+function sh(t, s) { const o = gl.createShader(t); gl.shaderSource(o, s); gl.compileShader(o); return o; }
+const prog = gl.createProgram(); gl.attachShader(prog, sh(gl.VERTEX_SHADER, VS)); gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, FS)); gl.linkProgram(prog); gl.useProgram(prog);
+const loc = { p: gl.getAttribLocation(prog, 'p'), n: gl.getAttribLocation(prog, 'n'), P: gl.getUniformLocation(prog, 'P'), V: gl.getUniformLocation(prog, 'V'), Mo: gl.getUniformLocation(prog, 'Mo'), col: gl.getUniformLocation(prog, 'col') };
+gl.enable(gl.DEPTH_TEST);
+function uploadTris(pos) {            // flat xyz, 3 verts per triangle, flat normals
+  const n = pos.length / 9, buf = new Float32Array(n * 18);
+  for (let i = 0; i < n; i++) {
+    const o = i * 9;
+    const ux = pos[o + 3] - pos[o], uy = pos[o + 4] - pos[o + 1], uz = pos[o + 5] - pos[o + 2];
+    const wx = pos[o + 6] - pos[o], wy = pos[o + 7] - pos[o + 1], wz = pos[o + 8] - pos[o + 2];
+    let nx = uy * wz - uz * wy, ny = uz * wx - ux * wz, nz = ux * wy - uy * wx; const l = Math.hypot(nx, ny, nz) || 1;
+    nx /= l; ny /= l; nz /= l;
+    for (let k = 0; k < 3; k++) { const q = (i * 3 + k) * 6; buf[q] = pos[o + k * 3]; buf[q + 1] = pos[o + k * 3 + 1]; buf[q + 2] = pos[o + k * 3 + 2]; buf[q + 3] = nx; buf[q + 4] = ny; buf[q + 5] = nz; }
+  }
+  const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, buf, gl.STATIC_DRAW);
+  return { buf: b, count: n * 3 };
+}
+function parseSTL(ab) {
+  const dv = new DataView(ab), n = dv.getUint32(80, true), pos = new Float32Array(n * 9);
+  for (let i = 0; i < n; i++) for (let k = 0; k < 9; k++) pos[i * 9 + k] = dv.getFloat32(84 + i * 50 + 12 + k * 4, true);
+  return uploadTris(pos);
+}
+function cylTris(seg = 16) {
+  const t = [];
+  for (let i = 0; i < seg; i++) {
+    const a0 = i / seg * 2 * Math.PI, a1 = (i + 1) / seg * 2 * Math.PI, c0 = Math.cos(a0), s0 = Math.sin(a0), c1 = Math.cos(a1), s1 = Math.sin(a1);
+    t.push(c0, s0, -1, c1, s1, -1, c1, s1, 1, c0, s0, -1, c1, s1, 1, c0, s0, 1, 0, 0, 1, c0, s0, 1, c1, s1, 1, 0, 0, -1, c1, s1, -1, c0, s0, -1);
+  }
+  return t;
+}
+const CYL = uploadTris(new Float32Array(cylTris()));
+function draw(mesh, model, rgb, a = 1) {
+  gl.bindBuffer(gl.ARRAY_BUFFER, mesh.buf);
+  gl.enableVertexAttribArray(loc.p); gl.vertexAttribPointer(loc.p, 3, gl.FLOAT, false, 24, 0);
+  gl.enableVertexAttribArray(loc.n); gl.vertexAttribPointer(loc.n, 3, gl.FLOAT, false, 24, 12);
+  gl.uniformMatrix4fv(loc.Mo, false, model); gl.uniform4f(loc.col, rgb[0], rgb[1], rgb[2], a);
+  gl.drawArrays(gl.TRIANGLES, 0, mesh.count);
+}
+function hsl(h, s, l) { h = ((h % 360) + 360) % 360 / 360; const f = n => { const k = (n + h * 12) % 12, a = s * Math.min(l, 1 - l); return l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1)); }; return [f(0), f(8), f(4)]; }
+const lenRGB = L => hsl(220 - (L - 6) / 44 * 230, 0.75, 0.5);
+const M_RGB = { M2: [0.55, 0.55, 0.55], M3: [0.18, 0.49, 0.88], M4: [0.13, 0.64, 0.4], M5: [0.88, 0.63, 0.0], M6: [0.85, 0.27, 0.17], X: [0.48, 0.25, 0.72] };
+const hex = c => '#' + c.map(v => (v * 255 | 0).toString(16).padStart(2, '0')).join('');
+
+// ---- CAD context
+let cad = [];
+function cadMatrix(p, k) {
+  const c = p.comp, b = p.body;
+  const shaftRot = M.about(M.RX(k.a), 0, YS, ZS);
+  if (b.startsWith('LineShaft') || b === 'ShaftGear30T' || b.startsWith('Eccentric_') || b === 'LifterEccentric') return shaftRot;
+  if (b === 'MotorGear12T') return M.about(M.RX(-k.a * RATIO), 0, MOTOR_Y, MOTOR_Z);
+  if (b === 'LifterMovingComb') return M.T(0, 0, k.combDz);
+  if (b === 'LifterStrap') { const e0 = [YS, ZS - CRANK_R], e1 = [YS + k.ey, ZS + k.ez]; return M.mul(M.T(0, e1[0], e1[1]), M.mul(M.RX(k.strapTilt), M.T(0, -e0[0], -e0[1]))); }
+  if (b.startsWith('YokeRod_')) return M.T(0, k.dy, 0);
+  if (c.startsWith('03_Lane_')) {
+    const m = c.slice(8), [cx, cy] = LANE_POS[m];
+    if (b === 'Lever') return M.about(M.RZ(k.lev * D2R), cx, cy, 0);
+    if (b === 'Rotor' || b.startsWith('Disc_')) return M.about(M.RZ(k.disc * D2R), cx, cy, 0);
+  }
+  return M.id();
+}
+
+// ---- recordings
+const stages = [];
+function bsearch(frames, t) { let lo = 0, hi = frames.length - 1; while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (frames[mid][0] <= t) lo = mid; else hi = mid - 1; } return lo; }
+function prepStage(key, label, rec) {
+  const bodies = rec.bodies.map(b => ({ name: b.name, moving: b.moving, rgba: b.rgba, mesh: b.tris.length ? uploadTris(new Float32Array(b.tris)) : null }));
+  return { key, label, rec, bodies, tEnd: rec.frames.length ? rec.frames[rec.frames.length - 1][0] : 0 };
+}
+
+// ---- state / UI
+let t = 0, playing = true, speed = 4;
+const tEnd = () => Math.max(1, ...stages.map(s => s.tEnd));
+document.getElementById('play').onclick = e => { playing = !playing; e.target.textContent = playing ? '一時停止' : '再生'; e.target.classList.toggle('on', playing); };
+document.getElementById('spd').onchange = e => speed = +e.target.value;
+document.getElementById('fold').onclick = () => document.getElementById('panel').classList.toggle('min');
+const seek = document.getElementById('seek'); seek.oninput = () => { t = seek.value / 1000 * tEnd(); };
+let cadMode = 'ghost', simGeom = true, colorMode = 'm';
+document.getElementById('cad').onchange = e => cadMode = e.target.value;
+document.getElementById('simGeom').onchange = e => simGeom = e.target.checked;
+document.getElementById('color').onchange = e => { colorMode = e.target.value; legend(); };
+function legend() {
+  const el = document.getElementById('legend');
+  if (colorMode === 'm') el.innerHTML = Object.entries(M_RGB).map(([m, c]) => `<span class="sw" style="background:${hex(c)}"></span>${m === 'X' ? '規格外' : m}`).join('　');
+  else el.innerHTML = [6, 10, 16, 25, 35, 50].map(L => `<span class="sw" style="background:${hex(lenRGB(L))}"></span>${L}`).join('　') + ' mm';
+}
+legend();
+const VIEWS = {
+  '全体': { t: [170, -30, 170], yaw: -60, pitch: 26, dist: 1250 },
+  'リフター': { t: [0, -90, 290], yaw: -150, pitch: 22, dist: 520 },
+  'レール': { t: [170, 0, 320], yaw: -80, pitch: 14, dist: 620 },
+  'レーン M3': { t: [135, 100, 100], yaw: -60, pitch: 38, dist: 420 },
+  'レーン M4': { t: [185, -145, 100], yaw: -60, pitch: 38, dist: 420 },
+  'レーン M5': { t: [315, 100, 100], yaw: -60, pitch: 38, dist: 420 },
+  'レーン M6': { t: [365, -145, 100], yaw: -60, pitch: 38, dist: 420 },
+};
+let cam = JSON.parse(JSON.stringify(VIEWS['全体'])), goal = null;
+const vEl = document.getElementById('views');
+for (const k in VIEWS) { const b = document.createElement('button'); b.textContent = k; b.onclick = () => { goal = JSON.parse(JSON.stringify(VIEWS[k])); }; vEl.appendChild(b); }
+let drag = null;
+cv.addEventListener('contextmenu', e => e.preventDefault());
+cv.addEventListener('mousedown', e => { drag = { x: e.clientX, y: e.clientY, pan: e.button === 2 || e.shiftKey }; goal = null; });
+window.addEventListener('mouseup', () => drag = null);
+window.addEventListener('mousemove', e => {
+  if (!drag) return; const dx = e.clientX - drag.x, dy = e.clientY - drag.y; drag.x = e.clientX; drag.y = e.clientY;
+  if (drag.pan) { const s = cam.dist / 900, y = cam.yaw * D2R; cam.t[0] += Math.sin(y) * dx * s; cam.t[1] -= Math.cos(y) * dx * s; cam.t[2] += dy * s; }
+  else { cam.yaw -= dx * 0.35; cam.pitch = Math.max(-10, Math.min(89.5, cam.pitch + dy * 0.3)); }
+});
+cv.addEventListener('wheel', e => { e.preventDefault(); goal = null; cam.dist = Math.max(40, Math.min(4000, cam.dist * Math.exp(e.deltaY * 0.0012))); }, { passive: false });
+
+function summary() {
+  let h = '';
+  for (const s of stages) {
+    const ev = s.rec.events.filter(e => e[0] <= t);
+    const cnt = {};
+    for (const e of ev) { const k = e[3] ? `${e[2]}:${e[3]}` : e[2]; cnt[k] = (cnt[k] || 0) + 1; }
+    const fr = s.rec.frames.length ? s.rec.frames[bsearch(s.rec.frames, t)] : null;
+    const inside = fr ? fr[2].length : 0;
+    h += `<div style="margin:4px 0"><b>${s.label}</b>　<span class="note">表示中 ${inside} 本</span><br>` +
+      (Object.keys(cnt).length ? Object.entries(cnt).sort().map(([k, v]) => `<span class="note">${k}</span> ${v}`).join('　') : '<span class="note">まだなし</span>') + '</div>';
+  }
+  document.getElementById('summary').innerHTML = h || '<span class="note">記録がまだありません</span>';
+}
+
+// ---- loop
+let last = null, uiT = 0;
+function frame(ts) {
+  const dt = last === null ? 0 : Math.min(0.1, (ts - last) / 1000); last = ts;
+  requestAnimationFrame(frame);
+  if (goal) { const f = 1 - Math.pow(0.001, dt); for (const k of ['yaw', 'pitch', 'dist']) cam[k] += (goal[k] - cam[k]) * f; for (let i = 0; i < 3; i++) cam.t[i] += (goal.t[i] - cam.t[i]) * f; }
+  if (playing) { t += dt * speed; if (t > tEnd()) t = tEnd(); }
+  const W = cv.clientWidth * devicePixelRatio, H = cv.clientHeight * devicePixelRatio;
+  if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
+  gl.viewport(0, 0, W, H); gl.clearColor(0.925, 0.918, 0.902, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  const y = cam.yaw * D2R, p = cam.pitch * D2R;
+  const eye = [cam.t[0] + cam.dist * Math.cos(p) * Math.cos(y), cam.t[1] + cam.dist * Math.cos(p) * Math.sin(y), cam.t[2] + cam.dist * Math.sin(p)];
+  const P = M.persp(35 * D2R, W / H, 5, 9000);
+  const pe = document.getElementById('panel');
+  if (cv.clientWidth > 700 && !pe.classList.contains('min')) P[8] = -(pe.offsetWidth + 24) / cv.clientWidth;
+  gl.uniformMatrix4fv(loc.P, false, P); gl.uniformMatrix4fv(loc.V, false, M.look(eye, cam.t, [0, 0, 1]));
+  gl.disable(gl.BLEND); gl.depthMask(true);
+  const k = kin(shaftPhi(t));
+  // physics bodies + screws (opaque)
+  for (const s of stages) {
+    if (!s.rec.frames.length) continue;
+    const fr = s.rec.frames[bsearch(s.rec.frames, t)];
+    if (simGeom) {
+      let mi = 0;
+      for (const b of s.bodies) {
+        let Mo = M.id();
+        if (b.moving) { const q = fr[1][mi++]; if (q) Mo = M.mul(M.T(q[0], q[1], q[2]), M.Q(q[3], q[4], q[5], q[6])); }
+        if (b.mesh && b.rgba[3] > 0.99) draw(b.mesh, Mo, b.rgba);
+      }
+    }
+    for (const sc of fr[2]) {
+      const info = s.rec.screws[sc[0]]; if (!info) continue;
+      const B = M.mul(M.T(sc[1], sc[2], sc[3]), M.Q(sc[4], sc[5], sc[6], sc[7]));
+      const hd = info.head_d / 2, hh = info.head_h / 2, sr = info.shank_d / 2 - 0.05;
+      const col = colorMode === 'm' ? (M_RGB[info.m] || [0.3, 0.3, 0.3]) : lenRGB(info.L);
+      draw(CYL, M.mul(B, M.mul(M.T(0, 0, hh), M.S(hd, hd, hh))), col);
+      draw(CYL, M.mul(B, M.mul(M.T(0, 0, -info.L / 2), M.S(sr, sr, info.L / 2))), [0.62, 0.63, 0.67]);
+    }
+  }
+  // CAD context
+  if (cadMode === 'solid') for (const c of cad) draw(c.mesh, cadMatrix(c, k), c.rgb);
+  gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false);
+  if (simGeom) for (const s of stages) {
+    if (!s.rec.frames.length) continue;
+    const fr = s.rec.frames[bsearch(s.rec.frames, t)];
+    let mi = 0;
+    for (const b of s.bodies) {
+      let Mo = M.id();
+      if (b.moving) { const q = fr[1][mi++]; if (q) Mo = M.mul(M.T(q[0], q[1], q[2]), M.Q(q[3], q[4], q[5], q[6])); }
+      if (b.mesh && b.rgba[3] <= 0.99) draw(b.mesh, Mo, b.rgba, b.rgba[3]);
+    }
+  }
+  if (cadMode === 'ghost') for (const c of cad) draw(c.mesh, cadMatrix(c, k), c.rgb, 0.16);
+  gl.depthMask(true);
+  uiT += dt;
+  if (uiT > 0.2) {
+    uiT = 0; seek.value = t / tEnd() * 1000;
+    document.getElementById('time').textContent = `${t.toFixed(1)} / ${tEnd().toFixed(0)} 秒　主軸 ${Math.floor(t * RPM / 60)} 回転`;
+    summary();
+  }
+}
+
+async function load() {
+  const L = document.getElementById('loading');
+  // physics recordings (whatever exists)
+  const got = await Promise.all(STAGE_FILES.map(async ([key, label]) => {
+    try { const r = await fetch(`simdata/${key}.json?${Date.now()}`); if (!r.ok) return null; const j = await r.json(); return j.format === 'screwsim-v2' ? prepStage(key, label, j) : null; }
+    catch (e) { return null; }
+  }));
+  for (const g of got) if (g) stages.push(g);
+  document.getElementById('stages').innerHTML = STAGE_FILES.map(([key, label]) => {
+    const s = stages.find(x => x.key === key);
+    return s ? `<span class="ok">●</span> ${label}（${s.rec.screws.length} 本、${s.tEnd.toFixed(0)} 秒）` : `<span class="miss">○ ${label}（未計算）</span>`;
+  }).join('<br>');
+  // CAD context
+  try {
+    const man = await (await fetch('meshes/manifest.json')).json();
+    let n = 0;
+    await Promise.all(man.map(async e => {
+      const ab = await (await fetch('meshes/' + encodeURIComponent(e.file))).arrayBuffer();
+      cad.push({ ...e, mesh: parseSTL(ab), rgb: e.color.map(c => c / 255) });
+      L.textContent = `CAD を読み込み中… ${++n}/${man.length}`;
+    }));
+  } catch (e) { /* CAD optional */ }
+  L.style.display = 'none';
+  requestAnimationFrame(frame);
+}
+load();
+</script>
+</body>
+</html>

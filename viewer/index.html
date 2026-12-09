@@ -1,0 +1,420 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>ネジ仕分け機 v2 — 3D 動作ビューア（実モデル）</title>
+<style>
+  html, body { margin:0; height:100%; overflow:hidden; background:#eceae6; font-family:-apple-system,"Hiragino Sans","Noto Sans JP",sans-serif; }
+  #gl { position:absolute; inset:0; width:100%; height:100%; display:block; cursor:grab; }
+  #panel { position:absolute; left:12px; top:12px; width:300px; background:#fffffff0; border:1px solid #ccc; border-radius:10px;
+           padding:12px 14px; font-size:13px; color:#222; box-shadow:0 2px 10px #0002; max-height:calc(100% - 24px); overflow:auto; }
+  #panel h1 { font-size:15px; margin:0 0 8px; padding-right:28px; }
+  #panel.min > *:not(#fold) { display:none; } #panel.min { width:auto; padding:6px; }
+  #fold { position:absolute; right:8px; top:8px; }
+  #panel button { font-size:12.5px; padding:4px 9px; margin:2px 2px 2px 0; border:1px solid #bbb; background:#fff; border-radius:6px; cursor:pointer; }
+  #panel button.on { background:#2f7de1; color:#fff; border-color:#2f7de1; }
+  .sec { margin:10px 0 4px; font-weight:bold; font-size:12.5px; color:#555; }
+  label { display:block; margin:3px 0; }
+  table { border-collapse:collapse; font-size:11px; margin-top:4px; font-variant-numeric:tabular-nums; }
+  td, th { border:1px solid #ddd; padding:1px 4px; text-align:right; }
+  th { background:#f3f3f3; font-weight:normal; }
+  #status { color:#666; font-size:12px; margin-top:4px; }
+  #help { position:absolute; right:12px; bottom:10px; font-size:12px; color:#555; background:#fffc; padding:4px 8px; border-radius:6px; }
+  #loading { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; font-size:16px; color:#555; }
+</style>
+</head>
+<body>
+<canvas id="gl"></canvas>
+<div id="loading">モデルを読み込み中…</div>
+<div id="panel">
+  <button id="fold" title="パネルをたたむ">≡</button>
+  <h1>ネジ仕分け機 v2 — 3D（実モデル）</h1>
+  <div>
+    <button id="play" class="on">一時停止</button>
+    <button id="step">1回転だけ進める</button>
+  </div>
+  <label>主軸の速さ <input id="speed" type="range" min="0.05" max="1.5" step="0.05" value="0.5"> <span id="rpm"></span></label>
+  <div class="sec">視点</div>
+  <button data-view="all">全体</button><button data-view="lane">レーンM3</button><button data-view="laneTop">M3を真上から</button>
+  <button data-view="drive">レーン駆動</button><button data-view="lifter">リフター／モーター</button><button data-view="rail">選別レール</button>
+  <div class="sec">表示</div>
+  <label><input type="checkbox" id="xCrown"> クラウン（フェンス）を半透明に</label>
+  <label><input type="checkbox" id="xTray" checked> トレイを半透明に</label>
+  <label><input type="checkbox" id="xBowl"> 床リング（Bowl）を半透明に</label>
+  <label><input type="checkbox" id="xMain"> ホッパー・リフター・レールを半透明に</label>
+  <label><input type="checkbox" id="xChute"> シュートを半透明に</label>
+  <label><input type="checkbox" id="screws" checked> ネジを流す（ルールどおりの模擬）</label>
+  <div class="sec">仕分け結果（本数）</div>
+  <div id="counts"></div>
+  <div id="status"></div>
+  <p style="font-size:11.5px;color:#666;line-height:1.55;margin:8px 0 0">
+  部品は Fusion の実モデル（組立位置のまま）。主軸角から、偏心カム・ヨーク・レバー・ラチェット・円盤・リフターを実際の寸法どおりに動かしています。
+  ネジの動きは物理演算ではなく、床の高さとフェンスの高さから「持ち上がるか／引っかかるか」を判定するルールで動かしています。</p>
+</div>
+<div id="help">左ドラッグ：回転　右ドラッグ／Shift＋ドラッグ：移動　ホイール：拡大縮小</div>
+<script>
+"use strict";
+// ============================================================ layout.py values
+const YS = -35, ZS = 36, CRANK_R = 10.5, ROD_L = 82.5, MOTOR_Y = -3.5, MOTOR_Z = 36, RATIO = 30 / 12;
+const LEVER_R = 28, ECC = LEVER_R * Math.sin(10 * Math.PI / 180);
+const LANE_POS = { M3: [135, 100], M5: [315, 100], M4: [185, -145], M6: [365, -145] };
+const LANE_PHI = { M3: -90, M4: 90, M5: -120, M6: 120 };
+const LANES = ['M3', 'M4', 'M5', 'M6'];
+const ZD = 118, SHELF_TOP = 34, N_SLOTS = 24;
+const THRESH = [47.5, 42.5, 37.5, 32.5, 27.5, 22.5, 18.0, 14.0, 9.5];
+const LIFT_TRIG = 2.2, FENCE_GAP = 1.5, GAMMA = 42, SWEEP_R0 = 40, FR1 = 53;
+const ST0 = 38, ST_RAMP = 7.5, ST_PITCH = 29.5, HOPPER_HALF = 30, HOPPER_DEPTH = 53;
+const HEAD_D = { M2: 3.8, M3: 5.5, M4: 7.0, M5: 8.5, M6: 10.0, X: 13 };
+const HEAD_H = { M2: 2, M3: 3, M4: 4, M5: 5, M6: 6, X: 6 };
+const SHANK = { M2: 2, M3: 3, M4: 4, M5: 5, M6: 6, X: 8 };
+const LENGTHS = [6, 8, 10, 12, 16, 20, 25, 30, 35, 40, 45, 50];
+const BIN_LABEL = ['47〜', '42–46', '37–41', '32–36', '27–31', '22–26', '18–21', '14–17', '9–13', '〜8'];
+const SECTIONS = [['entry', 0, 80, 3.0], ['M2', 80, 122, 4.6], ['M3', 122, 167, 6.3], ['M4', 167, 212, 7.8],
+                  ['M5', 212, 257, 9.3], ['M6', 257, 302, 11.0], ['reject', 302, 327, 16.0]];
+const RAIL_Z0 = 380, SLOPE = Math.tan(15 * Math.PI / 180), HANG_CLEAR = 55;
+const D2R = Math.PI / 180;
+const railZ = x => RAIL_Z0 - x * SLOPE;
+const platStart = k => ST0 + k * ST_PITCH + ST_RAMP;
+const fenceA0 = k => k < 9 ? platStart(k) - 3 : platStart(8) - 3 + ST_PITCH;
+const FINAL_PLAT_END = fenceA0(9) + Math.log(FR1 / SWEEP_R0) / Math.tan(GAMMA * D2R) / D2R + 1;
+const KNOTS = (() => {
+  const p = [[-HOPPER_HALF, HOPPER_DEPTH], [ST0, HOPPER_DEPTH]];
+  THRESH.forEach((t, k) => { p.push([platStart(k), t - LIFT_TRIG]); p.push([k < 8 ? platStart(k + 1) - ST_RAMP : FINAL_PLAT_END, t - LIFT_TRIG]); });
+  p.push([360 - HOPPER_HALF, HOPPER_DEPTH]); return p;
+})();
+const norm = th => { let t = ((th % 360) + 360) % 360; if (t > 360 - HOPPER_HALF) t -= 360; return t; };
+function depth(th) {
+  const t = norm(th);
+  for (let i = 0; i < KNOTS.length - 1; i++) {
+    const [a0, d0] = KNOTS[i], [a1, d1] = KNOTS[i + 1];
+    if (t >= a0 && t <= a1) return a1 > a0 ? d0 + (d1 - d0) * (t - a0) / (a1 - a0) : d0;
+  }
+  return HOPPER_DEPTH;
+}
+const BIN_EDGES = Array.from({ length: 11 }, (_, j) => fenceA0(0) + 20 - ST_PITCH / 2 + j * ST_PITCH);
+const lenRGB = L => hsl(220 - (L - 6) / 44 * 230, 0.75, 0.5);
+function hsl(h, s, l) {
+  h = ((h % 360) + 360) % 360 / 360;
+  const f = n => { const k = (n + h * 12) % 12, a = s * Math.min(l, 1 - l); return l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1)); };
+  return [f(0), f(8), f(4)];
+}
+
+// ============================================================ kinematics from the shaft angle
+function kin(phi) {
+  const a = phi * D2R;
+  const dy = -ECC * Math.sin(a);                         // push rods (eccentric drawn with its centre up)
+  const lev = Math.asin(dy / LEVER_R) / D2R;             // lever, CCW +
+  const c = (phi - 90) / 360, n = Math.floor(c), f = (c - n) * 360 + 90;
+  let prog = 1;
+  if (f < 270) prog = Math.min(1, Math.max(0, (Math.asin(-ECC * Math.sin(f * D2R) / LEVER_R) / D2R + 5) / 15));
+  const disc = 15 * (n + prog);
+  const ey = CRANK_R * Math.sin(a), ez = -CRANK_R * Math.cos(a);        // lifter eccentric centre (rel. shaft)
+  const pinZ = ez + Math.sqrt(ROD_L * ROD_L - ey * ey);
+  const combDz = pinZ - (-CRANK_R + ROD_L);
+  const strapTilt = Math.asin(ey / ROD_L);
+  return { a, dy, lev, disc, ey, ez, combDz, strapTilt };
+}
+
+// ============================================================ mat4 (column major)
+const M = {
+  id: () => new Float32Array([1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1]),
+  mul(a, b) { const o = new Float32Array(16); for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) { let s = 0; for (let k = 0; k < 4; k++) s += a[k * 4 + j] * b[i * 4 + k]; o[i * 4 + j] = s; } return o; },
+  T(x, y, z) { const m = M.id(); m[12] = x; m[13] = y; m[14] = z; return m; },
+  S(x, y, z) { const m = M.id(); m[0] = x; m[5] = y; m[10] = z; return m; },
+  RX(a) { const c = Math.cos(a), s = Math.sin(a), m = M.id(); m[5] = c; m[6] = s; m[9] = -s; m[10] = c; return m; },
+  RY(a) { const c = Math.cos(a), s = Math.sin(a), m = M.id(); m[0] = c; m[2] = -s; m[8] = s; m[10] = c; return m; },
+  RZ(a) { const c = Math.cos(a), s = Math.sin(a), m = M.id(); m[0] = c; m[1] = s; m[4] = -s; m[5] = c; return m; },
+  about(R, x, y, z) { return M.mul(M.T(x, y, z), M.mul(R, M.T(-x, -y, -z))); },
+  persp(fov, asp, n, f) { const t = 1 / Math.tan(fov / 2), m = new Float32Array(16); m[0] = t / asp; m[5] = t; m[10] = (f + n) / (n - f); m[11] = -1; m[14] = 2 * f * n / (n - f); return m; },
+  look(e, c, u) {
+    const sub = (p, q) => [p[0] - q[0], p[1] - q[1], p[2] - q[2]], nrm = v => { const l = Math.hypot(...v); return v.map(x => x / l); };
+    const cr = (p, q) => [p[1] * q[2] - p[2] * q[1], p[2] * q[0] - p[0] * q[2], p[0] * q[1] - p[1] * q[0]];
+    const z = nrm(sub(e, c)), x = nrm(cr(u, z)), y = cr(z, x);
+    return new Float32Array([x[0], y[0], z[0], 0, x[1], y[1], z[1], 0, x[2], y[2], z[2], 0,
+      -(x[0] * e[0] + x[1] * e[1] + x[2] * e[2]), -(y[0] * e[0] + y[1] * e[1] + y[2] * e[2]), -(z[0] * e[0] + z[1] * e[1] + z[2] * e[2]), 1]);
+  },
+};
+
+// ============================================================ WebGL
+const cv = document.getElementById('gl');
+const gl = cv.getContext('webgl', { antialias: true });
+const VS = `attribute vec3 p; attribute vec3 n; uniform mat4 P, V, Mo; varying vec3 vn; varying vec3 vw;
+void main(){ vec4 w = Mo * vec4(p,1.0); vw = w.xyz; vn = mat3(Mo) * n; gl_Position = P * V * w; }`;
+const FS = `precision mediump float; varying vec3 vn; varying vec3 vw; uniform vec4 col;
+void main(){ vec3 N = normalize(vn); if(!gl_FrontFacing) N = -N;
+ float d1 = max(dot(N, normalize(vec3(0.4,-0.6,0.8))),0.0), d2 = max(dot(N, normalize(vec3(-0.6,0.5,0.3))),0.0);
+ vec3 c = col.rgb * (0.38 + 0.62*d1 + 0.25*d2); gl_FragColor = vec4(c, col.a); }`;
+function sh(type, src) { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw gl.getShaderInfoLog(s); return s; }
+const prog = gl.createProgram();
+gl.attachShader(prog, sh(gl.VERTEX_SHADER, VS)); gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, FS)); gl.linkProgram(prog); gl.useProgram(prog);
+const loc = { p: gl.getAttribLocation(prog, 'p'), n: gl.getAttribLocation(prog, 'n'),
+  P: gl.getUniformLocation(prog, 'P'), V: gl.getUniformLocation(prog, 'V'), Mo: gl.getUniformLocation(prog, 'Mo'), col: gl.getUniformLocation(prog, 'col') };
+gl.enable(gl.DEPTH_TEST);
+
+function upload(pos, nor) {
+  const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b);
+  const inter = new Float32Array(pos.length * 2);
+  for (let i = 0; i < pos.length / 3; i++) { inter.set(pos.subarray(i * 3, i * 3 + 3), i * 6); inter.set(nor.subarray(i * 3, i * 3 + 3), i * 6 + 3); }
+  gl.bufferData(gl.ARRAY_BUFFER, inter, gl.STATIC_DRAW);
+  return { buf: b, count: pos.length / 3 };
+}
+function parseSTL(ab) {
+  const dv = new DataView(ab), n = dv.getUint32(80, true);
+  const pos = new Float32Array(n * 9), nor = new Float32Array(n * 9);
+  for (let i = 0; i < n; i++) {
+    const o = 84 + i * 50;
+    const v = []; for (let k = 0; k < 9; k++) v.push(dv.getFloat32(o + 12 + k * 4, true));
+    const ux = v[3] - v[0], uy = v[4] - v[1], uz = v[5] - v[2], wx = v[6] - v[0], wy = v[7] - v[1], wz = v[8] - v[2];
+    let nx = uy * wz - uz * wy, ny = uz * wx - ux * wz, nz = ux * wy - uy * wx; const l = Math.hypot(nx, ny, nz) || 1;
+    nx /= l; ny /= l; nz /= l;
+    pos.set(v, i * 9); for (let k = 0; k < 3; k++) nor.set([nx, ny, nz], i * 9 + k * 3);
+  }
+  return upload(pos, nor);
+}
+function cylinder(seg = 14) {          // unit cylinder r = 1, z 0..1
+  const P = [], N = [];
+  for (let i = 0; i < seg; i++) {
+    const a0 = i / seg * 2 * Math.PI, a1 = (i + 1) / seg * 2 * Math.PI;
+    const c0 = [Math.cos(a0), Math.sin(a0)], c1 = [Math.cos(a1), Math.sin(a1)];
+    P.push(c0[0], c0[1], 0, c1[0], c1[1], 0, c1[0], c1[1], 1, c0[0], c0[1], 0, c1[0], c1[1], 1, c0[0], c0[1], 1);
+    N.push(c0[0], c0[1], 0, c1[0], c1[1], 0, c1[0], c1[1], 0, c0[0], c0[1], 0, c1[0], c1[1], 0, c0[0], c0[1], 0);
+    P.push(0, 0, 1, c0[0], c0[1], 1, c1[0], c1[1], 1, 0, 0, 0, c1[0], c1[1], 0, c0[0], c0[1], 0);
+    N.push(0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, -1, 0, 0, -1, 0, 0, -1);
+  }
+  return upload(new Float32Array(P), new Float32Array(N));
+}
+function draw(mesh, model, rgb, alpha = 1) {
+  gl.bindBuffer(gl.ARRAY_BUFFER, mesh.buf);
+  gl.enableVertexAttribArray(loc.p); gl.vertexAttribPointer(loc.p, 3, gl.FLOAT, false, 24, 0);
+  gl.enableVertexAttribArray(loc.n); gl.vertexAttribPointer(loc.n, 3, gl.FLOAT, false, 24, 12);
+  gl.uniformMatrix4fv(loc.Mo, false, model); gl.uniform4f(loc.col, rgb[0], rgb[1], rgb[2], alpha);
+  gl.drawArrays(gl.TRIANGLES, 0, mesh.count);
+}
+
+// ============================================================ parts and their motion
+let parts = [];
+const CYL = cylinder();
+function partMatrix(p, k) {
+  const c = p.comp, b = p.body;
+  const shaftRot = M.about(M.RX(k.a), 0, YS, ZS);
+  if (b.startsWith('LineShaft') || b === 'ShaftGear30T' || b.startsWith('Eccentric_') || b === 'LifterEccentric') return shaftRot;
+  if (b === 'MotorGear12T') return M.about(M.RX(-k.a * RATIO), 0, MOTOR_Y, MOTOR_Z);
+  if (b === 'LifterMovingComb') return M.T(0, 0, k.combDz);
+  if (b === 'LifterStrap') {
+    const e0 = [YS, ZS - CRANK_R], e1 = [YS + k.ey, ZS + k.ez];
+    return M.mul(M.T(0, e1[0], e1[1]), M.mul(M.RX(k.strapTilt), M.T(0, -e0[0], -e0[1])));
+  }
+  if (b.startsWith('YokeRod_')) return M.T(0, k.dy, 0);
+  if (c.startsWith('03_Lane_')) {
+    const m = c.slice(8), [cx, cy] = LANE_POS[m];
+    if (b === 'Lever') return M.about(M.RZ(k.lev * D2R), cx, cy, 0);
+    if (b === 'Rotor' || b.startsWith('Disc_')) return M.about(M.RZ(k.disc * D2R), cx, cy, 0);
+  }
+  return M.id();
+}
+function ghostGroup(p) {
+  if (p.body.startsWith('Crown')) return 'xCrown';
+  if (p.body.startsWith('Tray')) return 'xTray';
+  if (p.body === 'Bowl') return 'xBowl';
+  if (p.body.startsWith('Chute')) return 'xChute';
+  if (p.comp === '01_MainUnit' && !/Eccentric|Strap/.test(p.body)) return 'xMain';
+  if (p.comp === '02_Separator' && /Rail|Hanger|Cup/.test(p.body)) return 'xMain';
+  return null;
+}
+
+// ============================================================ screw simulation (rule based)
+let lanes, rail, bins, cupCount, lifterCycle;
+function resetSim(k) {
+  lanes = {}; bins = {}; cupCount = { M2: 0, reject: 0 };
+  for (const m of LANES) { lanes[m] = { slots: Array.from({ length: N_SLOTS }, () => ({ s: null, tried: false })), pool: 30, falling: [] }; bins[m] = Array.from({ length: 10 }, () => []); }
+  rail = []; lifterCycle = Math.floor((phiDeg - 180) / 360);
+}
+function pickM() { const r = Math.random(); return r < 0.06 ? 'M2' : r < 0.32 ? 'M3' : r < 0.55 ? 'M4' : r < 0.76 ? 'M5' : r < 0.96 ? 'M6' : 'X'; }
+function dropX(m) { for (const [n, a, b, w] of SECTIONS) if (w > HEAD_D[m]) return [a + 3 + Math.random() * 6, n]; return [330, 'reject']; }
+function stepSim(k, dt) {
+  // lifter: one batch of screws reaches the rail per shaft turn (at the top of the stroke)
+  const cyc = Math.floor((phiDeg - 180) / 360);
+  if (cyc !== lifterCycle) {
+    for (let c = lifterCycle; c < cyc; c++) {
+      const n = Math.random() < 0.85 ? 1 + (Math.random() < 0.5) + (Math.random() < 0.2) : 0;
+      for (let i = 0; i < n; i++) { const m = pickM(); const [xd, sec] = dropX(m); rail.push({ m, L: LENGTHS[Math.floor(Math.random() * LENGTHS.length)], x: 2 + i * 6, xd, sec, fall: null }); }
+    }
+    lifterCycle = cyc;
+  }
+  for (const s of rail) {
+    if (s.fall === null) { s.x += dt * 110; if (s.x >= s.xd) { s.x = s.xd; s.fall = 0; } }
+    else s.fall += dt;
+  }
+  rail = rail.filter(s => {
+    if (s.fall !== null && s.fall > 0.55) {
+      if (s.sec in lanes) lanes[s.sec].pool++; else cupCount[s.sec === 'M2' ? 'M2' : 'reject']++;
+      return false;
+    }
+    return true;
+  });
+  // lanes
+  for (const m of LANES) {
+    const ln = lanes[m];
+    for (let i = 0; i < N_SLOTS; i++) {
+      const sl = ln.slots[i], th = norm(k.disc + i * 15 + 7.5);
+      if (th > -22 && th < 22) {
+        if (!sl.s && !sl.tried) { sl.tried = true; if (ln.pool > 0 && Math.random() < 0.75) { ln.pool--; sl.s = { L: LENGTHS[Math.floor(Math.random() * LENGTHS.length)], k: 0, r: 43.5 + Math.random() * 5.5, push: null }; } }
+      } else if (th > 150 && th < 250) sl.tried = false;
+      const s = sl.s; if (!s) continue;
+      if (s.push === null) {
+        while (s.k <= 9 && th >= fenceA0(s.k) + 2 && th < 335) {
+          if (s.k === 9 || s.L - depth(th) > FENCE_GAP) { s.push = th; s.bin = s.k; break; }
+          s.k++;
+        }
+      } else {
+        const d = th - s.push; s.rp = s.r + Math.min(1, d / 17) * (57 - s.r);
+        if (d >= 17) { ln.falling.push({ th, L: s.L, bin: s.bin, lift: Math.max(0, s.L - depth(th)), t: 0 }); sl.s = null; }
+      }
+    }
+    for (const f of ln.falling) f.t += dt;
+    ln.falling = ln.falling.filter(f => {
+      if (f.t < 0.45) return true;
+      const e0 = BIN_EDGES[f.bin], e1 = BIN_EDGES[f.bin + 1];
+      bins[m][f.bin].push({ th: e0 + 4 + Math.random() * (e1 - e0 - 8), r: 60 + Math.random() * 20, yaw: Math.random() * 6.28, L: f.L, n: 1 });
+      if (bins[m][f.bin].length > 14) { bins[m][f.bin].shift(); }
+      bins[m][f.bin].total = (bins[m][f.bin].total || 0) + 1;
+      return false;
+    });
+  }
+}
+function screwModel(x, y, zHeadBottom, m, L) {      // hanging screw: shank below the head
+  return [
+    [M.mul(M.T(x, y, zHeadBottom), M.S(HEAD_D[m] / 2, HEAD_D[m] / 2, HEAD_H[m])), 'head'],
+    [M.mul(M.T(x, y, zHeadBottom - L), M.S(SHANK[m] / 2, SHANK[m] / 2, L)), 'shank'],
+  ];
+}
+function drawScrews(k) {
+  const G = [0.55, 0.57, 0.6];
+  for (const s of rail) {
+    const zH = railZ(s.x) - 4.5 - (s.fall !== null ? s.fall * s.fall * 300 : 0);
+    const L = s.m === 'M2' ? 8 : Math.min(s.L, 40);
+    for (const [mm, t] of screwModel(s.x, 0, zH, s.m, L)) draw(CYL, mm, t === 'head' ? [0.25, 0.25, 0.28] : G);
+  }
+  for (const m of LANES) {
+    const [cx, cy] = LANE_POS[m], phi0 = LANE_PHI[m], ln = lanes[m];
+    const W = (th, r) => [cx + r * Math.cos((phi0 + th) * D2R), cy + r * Math.sin((phi0 + th) * D2R)];
+    for (let i = 0; i < N_SLOTS; i++) {
+      const s = ln.slots[i].s; if (!s) continue;
+      const th = k.disc + i * 15 + 7.5, lift = Math.max(0, s.L - depth(th));
+      const [x, y] = W(th, s.push === null ? s.r : s.rp);
+      const col = lenRGB(s.L);
+      for (const [mm, t] of screwModel(x, y, ZD + lift, m, s.L)) draw(CYL, mm, t === 'head' ? col : G);
+    }
+    for (const f of ln.falling) {
+      const [x, y] = W(f.th, 57 + f.t * 15), z = ZD + f.lift - f.t * f.t * 400;
+      for (const [mm, t] of screwModel(x, y, Math.max(z, 40 + f.L), m, f.L)) draw(CYL, mm, t === 'head' ? lenRGB(f.L) : G);
+    }
+    for (let b = 0; b < 10; b++) for (const d of bins[m][b]) {
+      const [x, y] = W(d.th, d.r), zc = SHELF_TOP + 0.3 + 1.6 + SHANK[m] / 2;
+      const R = M.mul(M.T(x, y, zc), M.mul(M.RZ(d.yaw), M.RY(Math.PI / 2)));
+      draw(CYL, M.mul(R, M.mul(M.T(0, 0, -d.L / 2), M.S(SHANK[m] / 2, SHANK[m] / 2, d.L))), G);
+      draw(CYL, M.mul(R, M.mul(M.T(0, 0, d.L / 2), M.S(HEAD_D[m] / 2, HEAD_D[m] / 2, HEAD_H[m]))), lenRGB(d.L));
+    }
+  }
+}
+function updateCounts() {
+  let h = '<table><tr><th>ビン</th>' + LANES.map(m => `<th>${m}</th>`).join('') + '</tr>';
+  for (let b = 0; b < 10; b++) h += `<tr><th>${BIN_LABEL[b]}</th>` + LANES.map(m => `<td>${bins[m][b].total || 0}</td>`).join('') + '</tr>';
+  h += `<tr><th>待ち</th>` + LANES.map(m => `<td>${lanes[m].pool}</td>`).join('') + '</tr></table>';
+  h += `<div style="margin-top:4px">M2 カップ：${cupCount.M2}　規格外カップ：${cupCount.reject}</div>`;
+  document.getElementById('counts').innerHTML = h;
+}
+
+// ============================================================ camera / input
+const VIEWS = {
+  all: { t: [170, -40, 150], yaw: -60, pitch: 28, dist: 1150 },
+  lane: { t: [135, 100, 95], yaw: -60, pitch: 38, dist: 520 },
+  laneTop: { t: [135, 100, 110], yaw: -90, pitch: 89, dist: 300 },
+  drive: { t: [150, 50, 20], yaw: -35, pitch: 55, dist: 420 },
+  lifter: { t: [10, -60, 80], yaw: -140, pitch: 22, dist: 380 },
+  rail: { t: [170, 0, 290], yaw: -80, pitch: 12, dist: 520 },
+};
+let cam = { ...VIEWS.all, t: [...VIEWS.all.t] }, camGoal = null;
+function setView(v) { camGoal = { ...VIEWS[v], t: [...VIEWS[v].t] }; document.querySelectorAll('[data-view]').forEach(b => b.classList.toggle('on', b.dataset.view === v)); }
+document.querySelectorAll('[data-view]').forEach(b => b.onclick = () => setView(b.dataset.view));
+let drag = null;
+cv.addEventListener('contextmenu', e => e.preventDefault());
+cv.addEventListener('mousedown', e => { drag = { x: e.clientX, y: e.clientY, pan: e.button === 2 || e.shiftKey }; camGoal = null; cv.style.cursor = 'grabbing'; });
+window.addEventListener('mouseup', () => { drag = null; cv.style.cursor = 'grab'; });
+window.addEventListener('mousemove', e => {
+  if (!drag) return;
+  const dx = e.clientX - drag.x, dy = e.clientY - drag.y; drag.x = e.clientX; drag.y = e.clientY;
+  if (drag.pan) {
+    const s = cam.dist / 900, y = cam.yaw * D2R;
+    const right = [-Math.sin(y), Math.cos(y)];
+    cam.t[0] -= (right[0] * dx) * s; cam.t[1] -= (right[1] * dx) * s; cam.t[2] += dy * s;
+  } else { cam.yaw -= dx * 0.35; cam.pitch = Math.max(-5, Math.min(89.5, cam.pitch + dy * 0.3)); }
+});
+cv.addEventListener('wheel', e => { e.preventDefault(); camGoal = null; cam.dist = Math.max(60, Math.min(3000, cam.dist * Math.exp(e.deltaY * 0.0012))); }, { passive: false });
+
+// ============================================================ controls
+let playing = true, speed = 0.5, phiDeg = 0, stepLeft = 0;
+document.getElementById('play').onclick = e => { playing = !playing; e.target.textContent = playing ? '一時停止' : '再生'; e.target.classList.toggle('on', playing); };
+document.getElementById('step').onclick = () => { stepLeft = 360; };
+document.getElementById('speed').oninput = e => { speed = +e.target.value; };
+const ghost = {};
+for (const id of ['xCrown', 'xTray', 'xBowl', 'xMain', 'xChute']) { const el = document.getElementById(id); ghost[id] = el.checked; el.onchange = () => ghost[id] = el.checked; }
+document.getElementById('fold').onclick = () => document.getElementById('panel').classList.toggle('min');
+let showScrews = true; document.getElementById('screws').onchange = e => showScrews = e.target.checked;
+
+// ============================================================ load + loop
+async function load() {
+  const man = await (await fetch('meshes/manifest.json')).json();
+  let done = 0;
+  await Promise.all(man.map(async e => {
+    const ab = await (await fetch('meshes/' + encodeURIComponent(e.file))).arrayBuffer();
+    parts.push({ ...e, mesh: parseSTL(ab), rgb: e.color.map(c => c / 255) });
+    document.getElementById('loading').textContent = `モデルを読み込み中… ${++done}/${man.length}`;
+  }));
+  document.getElementById('loading').remove();
+  resetSim(); setView('all'); cam = { ...camGoal, t: [...camGoal.t] };
+  requestAnimationFrame(frame);
+}
+let last = null, uiT = 0;
+function frame(t) {
+  const dt = last === null ? 0 : Math.min(0.05, (t - last) / 1000); last = t;
+  let dphi = 0;
+  if (playing) dphi = dt * speed * 360;
+  else if (stepLeft > 0) { dphi = Math.min(stepLeft, dt * 360 * 0.5); stepLeft -= dphi; }
+  const n = Math.max(1, Math.ceil(dphi / 3));
+  for (let i = 0; i < n; i++) { phiDeg += dphi / n; stepSim(kin(phiDeg), dt / n * (dphi > 0 ? 1 : 0)); }
+  const k = kin(phiDeg);
+  if (camGoal) {
+    const f = 1 - Math.pow(0.001, dt);
+    for (const key of ['yaw', 'pitch', 'dist']) cam[key] += (camGoal[key] - cam[key]) * f;
+    for (let i = 0; i < 3; i++) cam.t[i] += (camGoal.t[i] - cam.t[i]) * f;
+  }
+  const W = cv.clientWidth * devicePixelRatio, H = cv.clientHeight * devicePixelRatio;
+  if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
+  gl.viewport(0, 0, W, H); gl.clearColor(0.925, 0.918, 0.902, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  const y = cam.yaw * D2R, p = cam.pitch * D2R;
+  const eye = [cam.t[0] + cam.dist * Math.cos(p) * Math.cos(y), cam.t[1] + cam.dist * Math.cos(p) * Math.sin(y), cam.t[2] + cam.dist * Math.sin(p)];
+  const Pm = M.persp(35 * D2R, W / H, 5, 8000);
+  const pe = document.getElementById('panel'), pw = pe.classList.contains('min') ? 0 : pe.offsetWidth + 24;
+  if (cv.clientWidth > 700) Pm[8] = -pw / cv.clientWidth;   // centre the scene in the area right of the panel
+  gl.uniformMatrix4fv(loc.P, false, Pm);
+  gl.uniformMatrix4fv(loc.V, false, M.look(eye, cam.t, [0, 0, 1]));
+  gl.disable(gl.BLEND); gl.depthMask(true);
+  const ghosts = [];
+  for (const pt of parts) { const g = ghostGroup(pt); if (g && ghost[g]) ghosts.push(pt); else draw(pt.mesh, partMatrix(pt, k), pt.rgb); }
+  if (showScrews) drawScrews(k);
+  gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false);
+  for (const pt of ghosts) draw(pt.mesh, partMatrix(pt, k), pt.rgb, 0.18);
+  gl.depthMask(true);
+  uiT += dt;
+  if (uiT > 0.25) {
+    uiT = 0; updateCounts();
+    document.getElementById('rpm').textContent = `${(speed * 60).toFixed(0)} rpm`;
+    document.getElementById('status').textContent = `主軸 ${Math.floor(phiDeg / 360)} 回転目 / レバー ${k.lev.toFixed(1)}° / 円盤 ${(k.disc % 360).toFixed(0)}° / リフター +${k.combDz.toFixed(1)}mm`;
+  }
+  requestAnimationFrame(frame);
+}
+load().catch(e => { document.getElementById('loading').textContent = '読み込み失敗：' + e + '（ローカルサーバ経由で開いてください：python3 -m http.server）'; });
+</script>
+</body>
+</html>

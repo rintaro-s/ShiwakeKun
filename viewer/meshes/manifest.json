@@ -1,0 +1,712 @@
+[
+{
+"file": "01_MainUnit__Hopper.stl",
+"comp": "01_MainUnit",
+"body": "Hopper",
+"color": [
+200,
+200,
+200
+]
+},
+{
+"file": "01_MainUnit__HopperStand.stl",
+"comp": "01_MainUnit",
+"body": "HopperStand",
+"color": [
+60,
+60,
+60
+]
+},
+{
+"file": "01_MainUnit__LifterLegs.stl",
+"comp": "01_MainUnit",
+"body": "LifterLegs",
+"color": [
+60,
+60,
+60
+]
+},
+{
+"file": "01_MainUnit__LifterFixedComb.stl",
+"comp": "01_MainUnit",
+"body": "LifterFixedComb",
+"color": [
+60,
+60,
+60
+]
+},
+{
+"file": "01_MainUnit__LifterMovingComb.stl",
+"comp": "01_MainUnit",
+"body": "LifterMovingComb",
+"color": [
+40,
+170,
+70
+]
+},
+{
+"file": "01_MainUnit__LifterEccentric.stl",
+"comp": "01_MainUnit",
+"body": "LifterEccentric",
+"color": [
+220,
+40,
+40
+]
+},
+{
+"file": "01_MainUnit__LifterStrap.stl",
+"comp": "01_MainUnit",
+"body": "LifterStrap",
+"color": [
+220,
+40,
+40
+]
+},
+{
+"file": "03_Lane_M3__LaneBase.stl",
+"comp": "03_Lane_M3",
+"body": "LaneBase",
+"color": [
+60,
+60,
+60
+]
+},
+{
+"file": "03_Lane_M3__Lever.stl",
+"comp": "03_Lane_M3",
+"body": "Lever",
+"color": [
+240,
+140,
+30
+]
+},
+{
+"file": "03_Lane_M3__Rotor.stl",
+"comp": "03_Lane_M3",
+"body": "Rotor",
+"color": [
+40,
+90,
+210
+]
+},
+{
+"file": "03_Lane_M3__Bowl.stl",
+"comp": "03_Lane_M3",
+"body": "Bowl",
+"color": [
+200,
+200,
+200
+]
+},
+{
+"file": "03_Lane_M3__Disc_M3.stl",
+"comp": "03_Lane_M3",
+"body": "Disc_M3",
+"color": [
+40,
+170,
+70
+]
+},
+{
+"file": "03_Lane_M3__Crown_M3.stl",
+"comp": "03_Lane_M3",
+"body": "Crown_M3",
+"color": [
+220,
+40,
+40
+]
+},
+{
+"file": "03_Lane_M3__TrayA.stl",
+"comp": "03_Lane_M3",
+"body": "TrayA",
+"color": [
+40,
+90,
+210
+]
+},
+{
+"file": "03_Lane_M3__TrayB.stl",
+"comp": "03_Lane_M3",
+"body": "TrayB",
+"color": [
+40,
+90,
+210
+]
+},
+{
+"file": "03_Lane_M4__LaneBase.stl",
+"comp": "03_Lane_M4",
+"body": "LaneBase",
+"color": [
+60,
+60,
+60
+]
+},
+{
+"file": "03_Lane_M4__Lever.stl",
+"comp": "03_Lane_M4",
+"body": "Lever",
+"color": [
+240,
+140,
+30
+]
+},
+{
+"file": "03_Lane_M4__Rotor.stl",
+"comp": "03_Lane_M4",
+"body": "Rotor",
+"color": [
+40,
+90,
+210
+]
+},
+{
+"file": "03_Lane_M4__Bowl.stl",
+"comp": "03_Lane_M4",
+"body": "Bowl",
+"color": [
+200,
+200,
+200
+]
+},
+{
+"file": "03_Lane_M4__Disc_M4.stl",
+"comp": "03_Lane_M4",
+"body": "Disc_M4",
+"color": [
+40,
+170,
+70
+]
+},
+{
+"file": "03_Lane_M4__Crown_M4.stl",
+"comp": "03_Lane_M4",
+"body": "Crown_M4",
+"color": [
+220,
+40,
+40
+]
+},
+{
+"file": "03_Lane_M4__TrayA.stl",
+"comp": "03_Lane_M4",
+"body": "TrayA",
+"color": [
+40,
+90,
+210
+]
+},
+{
+"file": "03_Lane_M4__TrayB.stl",
+"comp": "03_Lane_M4",
+"body": "TrayB",
+"color": [
+40,
+90,
+210
+]
+},
+{
+"file": "03_Lane_M5__LaneBase.stl",
+"comp": "03_Lane_M5",
+"body": "LaneBase",
+"color": [
+60,
+60,
+60
+]
+},
+{
+"file": "03_Lane_M5__Lever.stl",
+"comp": "03_Lane_M5",
+"body": "Lever",
+"color": [
+240,
+140,
+30
+]
+},
+{
+"file": "03_Lane_M5__Rotor.stl",
+"comp": "03_Lane_M5",
+"body": "Rotor",
+"color": [
+40,
+90,
+210
+]
+},
+{
+"file": "03_Lane_M5__Bowl.stl",
+"comp": "03_Lane_M5",
+"body": "Bowl",
+"color": [
+200,
+200,
+200
+]
+},
+{
+"file": "03_Lane_M5__Disc_M5.stl",
+"comp": "03_Lane_M5",
+"body": "Disc_M5",
+"color": [
+40,
+170,
+70
+]
+},
+{
+"file": "03_Lane_M5__Crown_M5.stl",
+"comp": "03_Lane_M5",
+"body": "Crown_M5",
+"color": [
+220,
+40,
+40
+]
+},
+{
+"file": "03_Lane_M5__TrayA.stl",
+"comp": "03_Lane_M5",
+"body": "TrayA",
+"color": [
+40,
+90,
+210
+]
+},
+{
+"file": "03_Lane_M5__TrayB.stl",
+"comp": "03_Lane_M5",
+"body": "TrayB",
+"color": [
+40,
+90,
+210
+]
+},
+{
+"file": "03_Lane_M6__LaneBase.stl",
+"comp": "03_Lane_M6",
+"body": "LaneBase",
+"color": [
+60,
+60,
+60
+]
+},
+{
+"file": "03_Lane_M6__Lever.stl",
+"comp": "03_Lane_M6",
+"body": "Lever",
+"color": [
+240,
+140,
+30
+]
+},
+{
+"file": "03_Lane_M6__Rotor.stl",
+"comp": "03_Lane_M6",
+"body": "Rotor",
+"color": [
+40,
+90,
+210
+]
+},
+{
+"file": "03_Lane_M6__Bowl.stl",
+"comp": "03_Lane_M6",
+"body": "Bowl",
+"color": [
+200,
+200,
+200
+]
+},
+{
+"file": "03_Lane_M6__Disc_M6.stl",
+"comp": "03_Lane_M6",
+"body": "Disc_M6",
+"color": [
+40,
+170,
+70
+]
+},
+{
+"file": "03_Lane_M6__Crown_M6.stl",
+"comp": "03_Lane_M6",
+"body": "Crown_M6",
+"color": [
+220,
+40,
+40
+]
+},
+{
+"file": "03_Lane_M6__TrayA.stl",
+"comp": "03_Lane_M6",
+"body": "TrayA",
+"color": [
+40,
+90,
+210
+]
+},
+{
+"file": "03_Lane_M6__TrayB.stl",
+"comp": "03_Lane_M6",
+"body": "TrayB",
+"color": [
+40,
+90,
+210
+]
+},
+{
+"file": "04_Drive__LineShaft_8mm_buy.stl",
+"comp": "04_Drive",
+"body": "LineShaft_8mm (buy)",
+"color": [
+200,
+200,
+200
+]
+},
+{
+"file": "04_Drive__ShaftGear30T.stl",
+"comp": "04_Drive",
+"body": "ShaftGear30T",
+"color": [
+240,
+140,
+30
+]
+},
+{
+"file": "04_Drive__MotorGear12T.stl",
+"comp": "04_Drive",
+"body": "MotorGear12T",
+"color": [
+240,
+140,
+30
+]
+},
+{
+"file": "04_Drive__MotorMount.stl",
+"comp": "04_Drive",
+"body": "MotorMount",
+"color": [
+60,
+60,
+60
+]
+},
+{
+"file": "04_Drive__GearMotor37_buy.stl",
+"comp": "04_Drive",
+"body": "GearMotor37 (buy)",
+"color": [
+200,
+200,
+200
+]
+},
+{
+"file": "04_Drive__PillowBlock_1.stl",
+"comp": "04_Drive",
+"body": "PillowBlock_1",
+"color": [
+60,
+60,
+60
+]
+},
+{
+"file": "04_Drive__PillowBlock_2.stl",
+"comp": "04_Drive",
+"body": "PillowBlock_2",
+"color": [
+60,
+60,
+60
+]
+},
+{
+"file": "04_Drive__PillowBlock_3.stl",
+"comp": "04_Drive",
+"body": "PillowBlock_3",
+"color": [
+60,
+60,
+60
+]
+},
+{
+"file": "04_Drive__Eccentric_M3.stl",
+"comp": "04_Drive",
+"body": "Eccentric_M3",
+"color": [
+240,
+140,
+30
+]
+},
+{
+"file": "04_Drive__YokeRod_M3.stl",
+"comp": "04_Drive",
+"body": "YokeRod_M3",
+"color": [
+40,
+170,
+70
+]
+},
+{
+"file": "04_Drive__YokeGuide_M3.stl",
+"comp": "04_Drive",
+"body": "YokeGuide_M3",
+"color": [
+60,
+60,
+60
+]
+},
+{
+"file": "04_Drive__Eccentric_M4.stl",
+"comp": "04_Drive",
+"body": "Eccentric_M4",
+"color": [
+240,
+140,
+30
+]
+},
+{
+"file": "04_Drive__YokeRod_M4.stl",
+"comp": "04_Drive",
+"body": "YokeRod_M4",
+"color": [
+40,
+170,
+70
+]
+},
+{
+"file": "04_Drive__YokeGuide_M4.stl",
+"comp": "04_Drive",
+"body": "YokeGuide_M4",
+"color": [
+60,
+60,
+60
+]
+},
+{
+"file": "04_Drive__Eccentric_M5.stl",
+"comp": "04_Drive",
+"body": "Eccentric_M5",
+"color": [
+240,
+140,
+30
+]
+},
+{
+"file": "04_Drive__YokeRod_M5.stl",
+"comp": "04_Drive",
+"body": "YokeRod_M5",
+"color": [
+40,
+170,
+70
+]
+},
+{
+"file": "04_Drive__YokeGuide_M5.stl",
+"comp": "04_Drive",
+"body": "YokeGuide_M5",
+"color": [
+60,
+60,
+60
+]
+},
+{
+"file": "04_Drive__Eccentric_M6.stl",
+"comp": "04_Drive",
+"body": "Eccentric_M6",
+"color": [
+240,
+140,
+30
+]
+},
+{
+"file": "04_Drive__YokeRod_M6.stl",
+"comp": "04_Drive",
+"body": "YokeRod_M6",
+"color": [
+40,
+170,
+70
+]
+},
+{
+"file": "04_Drive__YokeGuide_M6.stl",
+"comp": "04_Drive",
+"body": "YokeGuide_M6",
+"color": [
+60,
+60,
+60
+]
+},
+{
+"file": "02_Separator__SepRail_A.stl",
+"comp": "02_Separator",
+"body": "SepRail_A",
+"color": [
+40,
+90,
+210
+]
+},
+{
+"file": "02_Separator__SepRail_B.stl",
+"comp": "02_Separator",
+"body": "SepRail_B",
+"color": [
+40,
+90,
+210
+]
+},
+{
+"file": "02_Separator__RailHanger_L.stl",
+"comp": "02_Separator",
+"body": "RailHanger_L",
+"color": [
+60,
+60,
+60
+]
+},
+{
+"file": "02_Separator__RailHanger_R.stl",
+"comp": "02_Separator",
+"body": "RailHanger_R",
+"color": [
+60,
+60,
+60
+]
+},
+{
+"file": "02_Separator__Chute_M3.stl",
+"comp": "02_Separator",
+"body": "Chute_M3",
+"color": [
+200,
+200,
+200
+]
+},
+{
+"file": "02_Separator__Chute_M4.stl",
+"comp": "02_Separator",
+"body": "Chute_M4",
+"color": [
+200,
+200,
+200
+]
+},
+{
+"file": "02_Separator__Chute_M5.stl",
+"comp": "02_Separator",
+"body": "Chute_M5",
+"color": [
+200,
+200,
+200
+]
+},
+{
+"file": "02_Separator__Chute_M6.stl",
+"comp": "02_Separator",
+"body": "Chute_M6",
+"color": [
+200,
+200,
+200
+]
+},
+{
+"file": "02_Separator__CupHolder_M2.stl",
+"comp": "02_Separator",
+"body": "CupHolder_M2",
+"color": [
+60,
+60,
+60
+]
+},
+{
+"file": "02_Separator__Cup_M2.stl",
+"comp": "02_Separator",
+"body": "Cup_M2",
+"color": [
+240,
+140,
+30
+]
+},
+{
+"file": "02_Separator__CupHolder_reject.stl",
+"comp": "02_Separator",
+"body": "CupHolder_reject",
+"color": [
+60,
+60,
+60
+]
+},
+{
+"file": "02_Separator__Cup_reject.stl",
+"comp": "02_Separator",
+"body": "Cup_reject",
+"color": [
+220,
+40,
+40
+]
+}
+]

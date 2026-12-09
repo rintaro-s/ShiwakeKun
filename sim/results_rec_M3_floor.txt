@@ -1,0 +1,15 @@
+lane M3  mu=0.35  rpm=30  screws=24  sim 72s  wall 210s
+correct 1/24   max disc lag 480.2 deg (torque limit 0.1 N*m)
+  L=   6  expect     -9  ->  23-27, carried@335
+  L=   8  expect     -9  ->  bin@6, bin@0
+  L=  10  expect  10-14  ->  28-32, bin@4
+  L=  12  expect  10-14  ->  bin@4, bin@17
+  L=  16  expect  15-18  ->  33-37, bin@1
+  L=  20  expect  19-22  ->  bin@5, bin@5
+  L=  25  expect  23-27  ->  33-37, bin@11
+  L=  30  expect  28-32  ->  bin@6, bin@29
+  L=  35  expect  33-37  ->  bin@3, bin@5
+  L=  40  expect  38-42  ->  bin@4, 38-42
+  L=  45  expect  43-47  ->  bin@3, bin@17
+  L=  50  expect    48+  ->  43-47, bin@4
+recorded ../viewer/simdata/M3_floor.json 2147 frames

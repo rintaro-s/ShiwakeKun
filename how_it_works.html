@@ -1,0 +1,578 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>ネジ仕分け機 v2 動作イメージ</title>
+<style>
+  :root { --bg:#f6f5f2; --card:#fff; --ink:#222; --sub:#666; --line:#ddd; --accent:#d9452b; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif; background:var(--bg); color:var(--ink); }
+  header { position:sticky; top:0; z-index:5; background:#fffd; backdrop-filter: blur(6px); border-bottom:1px solid var(--line);
+           padding:10px 20px; display:flex; gap:18px; align-items:center; flex-wrap:wrap; }
+  header h1 { font-size:18px; margin:0 12px 0 0; }
+  header button { font-size:14px; padding:5px 14px; border:1px solid #bbb; background:#fff; border-radius:6px; cursor:pointer; }
+  header label { font-size:13px; color:var(--sub); display:flex; align-items:center; gap:6px; }
+  #rpm { font-variant-numeric: tabular-nums; font-size:13px; color:var(--sub); min-width:120px; }
+  main { max-width:1180px; margin:0 auto; padding:16px 20px 60px; }
+  section { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:16px 18px; margin:16px 0; }
+  section h2 { font-size:17px; margin:0 0 6px; }
+  section p, section li { font-size:14px; line-height:1.7; color:#333; }
+  section ol, section ul { margin:6px 0 10px; padding-left:22px; }
+  canvas { display:block; width:100%; height:auto; background:#fcfcfb; border:1px solid #eee; border-radius:8px; }
+  .row { display:grid; grid-template-columns: 1fr 1fr; gap:14px; align-items:start; }
+  @media (max-width: 900px) { .row { grid-template-columns: 1fr; } }
+  .note { font-size:12.5px; color:var(--sub); }
+  .tag { display:inline-block; font-size:12px; padding:1px 8px; border-radius:10px; background:#eee; margin-right:4px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>ネジ仕分け機 v2 動作イメージ</h1>
+  <button id="play">一時停止</button>
+  <label>速さ <input id="speed" type="range" min="0.1" max="2.5" step="0.05" value="0.6"></label>
+  <span id="rpm"></span>
+  <button id="reset">リセット</button>
+</header>
+<main>
+
+<section>
+  <h2>0. 全体の流れ</h2>
+  <p>モーター1個が主軸を回し、主軸の偏心カムが ①階段リフター と ②〜④の4レーン を同時に動かします。
+  レールで<b>頭の直径＝M径</b>、レーンで<b>首下長さ</b>を判定します。下の4つの図は、同じ主軸の回転で同期して動いています。</p>
+  <p class="note">寸法は実機（fusion/layout.py）の値を使い、見やすいように一部を拡大・省略しています。</p>
+</section>
+
+<section>
+  <h2>1. 階段リフター → 直径選別レール（横から見た図）</h2>
+  <canvas id="cFlow" width="1120" height="470"></canvas>
+  <ul>
+    <li>主軸が1回転するたびに可動板（緑）が 21mm 上下し、ネジが固定板（灰）の段を1段ずつ登ります。</li>
+    <li>最上段から 15° 下りのV溝レールへ。溝の底のスリット幅が区間ごとに広がり、<b>頭がスリットより小さくなった区間で下に落ちます</b>。</li>
+    <li>落ちたネジはシュートで、その M 径のレーンへ運ばれます（M2 と規格外はカップへ）。</li>
+  </ul>
+</section>
+
+<section>
+  <h2>2. レーン（M3）上から見た図：吊り下げ計測ディスク</h2>
+  <div class="row">
+    <canvas id="cTop" width="560" height="560"></canvas>
+    <div>
+      <ol>
+        <li>上の<b>ホッパー区画</b>で、ネジが円盤のスリット（24本、外周が開いている）に落ち、頭で吊られて縦になります。</li>
+        <li>円盤は主軸1回転ごとに <b>15°（スリット1本分）</b> 反時計回りに進みます。</li>
+        <li>赤い線が<b>フェンス</b>。下の床に先端が当たって頭が持ち上がったネジだけを引っかけ、外へ押し出します。</li>
+        <li>押し出されたネジはスリットの開いた端から抜け、その下の<b>ビン</b>に落ちます。</li>
+        <li>長い順に9回ふるい分け、最後のスイーパーが残り（〜8mm）を全部回収します。</li>
+      </ol>
+      <p class="note">ネジの色は長さ：<span id="legend"></span></p>
+      <p class="note">◯の外側に白い輪が出ているネジは、いま床に当たって持ち上がっているネジです。</p>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>3. レーンを一周ぶん切り開いて横から見た図（長さ判定のしくみ）</h2>
+  <canvas id="cUnroll" width="1120" height="350"></canvas>
+  <ul>
+    <li>横軸は円盤の回転角（左のホッパーから右へ進む）。円盤の下の灰色が<b>動かない段付きの床</b>で、右へ行くほど高くなります。</li>
+    <li>ネジの先端が床に当たると頭が持ち上がります。フェンス（赤）は<b>持ち上がっていない頭のすぐ上 1.5mm</b> にあるので、持ち上がっていないネジはくぐり抜け、2.2mm 以上持ち上がったネジだけが引っかかります。</li>
+    <li>つまり各ステーションは「この長さ以上か？」の判定を1回ずつしていて、長い順に抜いていきます。</li>
+  </ul>
+</section>
+
+<section>
+  <h2>4. 駆動：主軸1回転 → 円盤が1歯進む</h2>
+  <canvas id="cDrive" width="1120" height="400"></canvas>
+  <ul>
+    <li>左：主軸の断面。偏心カム（オレンジ）が回ると、縦長の枠（スコッチヨーク）が<b>左右にだけ</b>往復し、押し棒を押し引きします。</li>
+    <li>右：レーンの真下を上から見た図。押し棒のピンがレバーを ±10° 振り、レバーの<b>爪がラチェット（24歯）を押して1歯＝15° 送ります</b>。戻りでは爪が歯を乗り越え、反対側の逆転防止爪が戻りを止めます。</li>
+    <li>押し棒とレバーは輪ゴムでつながっているので、円盤が詰まっても輪ゴムが伸びるだけで壊れません。</li>
+    <li>中央：同じ主軸のリフター用偏心カム（ストローク 21mm）。</li>
+  </ul>
+</section>
+
+</main>
+<script>
+"use strict";
+// ---------------------------------------------------------------- parameters (fusion/layout.py)
+const THRESH = [47.5, 42.5, 37.5, 32.5, 27.5, 22.5, 18.0, 14.0, 9.5];
+const LIFT_TRIG = 2.2, FENCE_GAP = 1.5;
+const ST0 = 38, ST_RAMP = 7.5, ST_PITCH = 29.5, HOPPER_HALF = 30, HOPPER_DEPTH = 53;
+const GAMMA = 42, FR0 = 36, FR1 = 53, SWEEP_R0 = 40;
+const N_SLOTS = 24, SLOT_R0 = 42, R_DISC = 50, BIN_R0 = 53, BIN_R1 = 86;
+const HEAD_D = {M2:3.8, M3:5.5, M4:7.0, M5:8.5, M6:10.0, X:13};
+const HEAD_H = 3.0;
+const ECC = 28 * Math.sin(10 * Math.PI / 180), LEVER_R = 28;
+const LENGTHS = [6, 8, 10, 12, 16, 20, 25, 30, 35, 40, 45, 50];
+const BIN_LABEL = ['47〜', '42–46', '37–41', '32–36', '27–31', '22–26', '18–21', '14–17', '9–13', '〜8'];
+const D2R = Math.PI / 180;
+
+const platStart = k => ST0 + k * ST_PITCH + ST_RAMP;
+const fenceA0 = k => k < 9 ? platStart(k) - 3 : platStart(8) - 3 + ST_PITCH;
+const fenceSpan = r0 => Math.log(FR1 / r0) / Math.tan(GAMMA * D2R) / D2R;
+const FINAL_PLAT_END = fenceA0(9) + fenceSpan(SWEEP_R0) + 1;
+const KNOTS = (() => {
+  const p = [[-HOPPER_HALF, HOPPER_DEPTH], [ST0, HOPPER_DEPTH]];
+  THRESH.forEach((t, k) => {
+    p.push([platStart(k), t - LIFT_TRIG]);
+    p.push([k < 8 ? platStart(k + 1) - ST_RAMP : FINAL_PLAT_END, t - LIFT_TRIG]);
+  });
+  p.push([360 - HOPPER_HALF, HOPPER_DEPTH]);
+  return p;
+})();
+function norm(th) { let t = ((th % 360) + 360) % 360; if (t > 360 - HOPPER_HALF) t -= 360; return t; }
+function depth(th) {
+  const t = norm(th);
+  for (let i = 0; i < KNOTS.length - 1; i++) {
+    const [a0, d0] = KNOTS[i], [a1, d1] = KNOTS[i + 1];
+    if (t >= a0 && t <= a1) return a1 > a0 ? d0 + (d1 - d0) * (t - a0) / (a1 - a0) : d0;
+  }
+  return HOPPER_DEPTH;
+}
+const binCenter = k => fenceA0(k) + 20;
+const BIN_EDGES = Array.from({length: 11}, (_, j) => binCenter(0) - ST_PITCH / 2 + j * ST_PITCH);
+const lenColor = (L, a = 1) => `hsla(${220 - (L - 6) / 44 * 230}, 75%, 48%, ${a})`;
+const mColor = { M2:'#8e8e8e', M3:'#2f7de1', M4:'#21a366', M5:'#e0a100', M6:'#d9452b', X:'#7a3fb8' };
+
+// ---------------------------------------------------------------- time / drive state
+let playing = true, speed = 0.6;   // revolutions per second of the line shaft
+let phi = 0;                       // shaft angle (deg, unbounded)
+let lastT = null;
+document.getElementById('play').onclick = e => { playing = !playing; e.target.textContent = playing ? '一時停止' : '再生'; };
+document.getElementById('speed').oninput = e => { speed = +e.target.value; };
+document.getElementById('reset').onclick = () => { resetAll(); };
+
+// lever angle and disc index from the shaft angle.  Cycle starts at phi = -90.
+function leverAngle(p) { return Math.asin(ECC * Math.sin(p * D2R) / LEVER_R) / D2R; }   // -10 .. 10
+function discAngle(p) {
+  const c = (p + 90) / 360, n = Math.floor(c), f = (c - n) * 360 - 90;    // f in [-90, 270)
+  let prog = 1;
+  if (f < 90) prog = Math.min(1, Math.max(0, (leverAngle(f) + 5) / 15));
+  return 15 * (n + prog);
+}
+const lifterUp = p => (1 - Math.cos(p * D2R)) / 2;   // 0 = down, 1 = up
+
+// ---------------------------------------------------------------- lane simulation
+let slots, bins, binDots, falling;
+function resetLane() {
+  slots = Array.from({length: N_SLOTS}, () => ({ s: null, tried: false }));
+  bins = new Array(10).fill(0); binDots = Array.from({length: 10}, () => []); falling = [];
+}
+function slotTheta(i, disc) { return disc + i * 15 + 7.5; }
+function stepLane(disc, dt) {
+  for (let i = 0; i < N_SLOTS; i++) {
+    const sl = slots[i], th = norm(slotTheta(i, disc));
+    if (th > -22 && th < 22) {
+      if (!sl.s && !sl.tried) {
+        sl.tried = true;
+        if (Math.random() < 0.65) sl.s = { L: LENGTHS[Math.floor(Math.random() * LENGTHS.length)], k: 0, r: 44 + Math.random() * 5, push: null };
+      }
+    } else if (th > 150 && th < 250) sl.tried = false;
+    const s = sl.s; if (!s) continue;
+    if (s.push === null) {
+      while (s.k <= 9 && th >= fenceA0(s.k) + 2 && th < 335) {
+        const lift = s.L - depth(th);
+        if (s.k === 9 || lift > FENCE_GAP) { s.push = th; s.bin = s.k; break; }
+        s.k++;
+      }
+    } else {
+      const d = th - s.push;
+      s.rPush = s.r + Math.min(1, d / 17) * (56 - s.r);
+      if (d >= 17) {
+        falling.push({ th, L: s.L, bin: s.bin, t: 0 });
+        sl.s = null;
+      }
+    }
+  }
+  for (const f of falling) f.t += dt;
+  falling = falling.filter(f => {
+    if (f.t > 0.45) {
+      bins[f.bin]++;
+      const e0 = BIN_EDGES[f.bin], e1 = BIN_EDGES[f.bin + 1];
+      binDots[f.bin].push({ th: e0 + 3 + Math.random() * (e1 - e0 - 6), r: 60 + Math.random() * 22, L: f.L });
+      if (binDots[f.bin].length > 40) binDots[f.bin].shift();
+      return false;
+    }
+    return true;
+  });
+}
+
+// ---------------------------------------------------------------- flow (lifter + rail) simulation
+const SECTIONS = [['入口', 0, 80, 3.0], ['M2', 80, 122, 4.6], ['M3', 122, 167, 6.3], ['M4', 167, 212, 7.8],
+                  ['M5', 212, 257, 9.3], ['M6', 257, 302, 11.0], ['規格外', 302, 327, 16.0]];
+const STEPS = 9;
+let flowScrews, flowCount, lastCycle;
+function resetFlow() { flowScrews = []; flowCount = {}; lastCycle = Math.floor((phi + 180) / 360); }
+function dropX(m) {
+  const d = HEAD_D[m];
+  for (const [n, a, b, w] of SECTIONS) if (w > d) return a + 4 + Math.random() * 6;
+  return 330;
+}
+function stepFlow(dt) {
+  const cyc = Math.floor((phi + 180) / 360);            // a new cycle starts at the bottom of the stroke
+  if (cyc !== lastCycle) {
+    for (let c = lastCycle; c < cyc; c++) {
+      for (const s of flowScrews) if (s.step !== null && s.step < STEPS) s.step++;
+      const n = Math.random() < 0.8 ? 1 + (Math.random() < 0.4) : 0;
+      for (let i = 0; i < n; i++) {
+        const r = Math.random();
+        const m = r < 0.08 ? 'M2' : r < 0.33 ? 'M3' : r < 0.55 ? 'M4' : r < 0.75 ? 'M5' : r < 0.94 ? 'M6' : 'X';
+        flowScrews.push({ m, step: 0, x: null, xd: dropX(m), fall: null, jit: Math.random() });
+      }
+    }
+    lastCycle = cyc;
+  }
+  for (const s of flowScrews) {
+    if (s.step === STEPS && s.x === null && lifterUp(phi) > 0.97) { s.x = -6; }
+    if (s.x !== null && s.fall === null) {
+      s.x += dt * 90 * Math.max(0.4, speed / 0.6) * 0.8;
+      if (s.x >= s.xd) { s.fall = 0; }
+    } else if (s.fall !== null) s.fall += dt;
+  }
+  flowScrews = flowScrews.filter(s => {
+    if (s.fall !== null && s.fall > 0.8) {
+      const sec = SECTIONS.find(([n, a, b]) => s.xd >= a && s.xd < b) || SECTIONS[6];
+      flowCount[sec[0]] = (flowCount[sec[0]] || 0) + 1;
+      return false;
+    }
+    return true;
+  });
+}
+
+function resetAll() { resetLane(); resetFlow(); }
+resetAll();
+
+// ---------------------------------------------------------------- drawing helpers
+function ctxOf(id) { const c = document.getElementById(id); return [c, c.getContext('2d')]; }
+function text(g, s, x, y, opt = {}) {
+  g.save(); g.font = `${opt.w || 'normal'} ${opt.size || 12}px -apple-system, "Hiragino Sans", sans-serif`;
+  g.fillStyle = opt.color || '#333'; g.textAlign = opt.align || 'center'; g.textBaseline = opt.base || 'middle';
+  g.fillText(s, x, y); g.restore();
+}
+
+// legend
+document.getElementById('legend').innerHTML = LENGTHS.map(L =>
+  `<span class="tag" style="background:${lenColor(L, 0.18)};color:${lenColor(L)}">${L}</span>`).join('');
+
+// ---------------------------------------------------------------- 1. flow
+function drawFlow() {
+  const [c, g] = ctxOf('cFlow');
+  g.clearRect(0, 0, c.width, c.height);
+  const S = 2.2;                       // px per mm (lifter area)
+  const baseY = 420, lx0 = 60;
+  const up = lifterUp(phi) * 21;
+  // hopper
+  g.fillStyle = '#e9e7e1'; g.strokeStyle = '#aaa';
+  g.beginPath(); g.moveTo(lx0 - 50, baseY - 150); g.lineTo(lx0 + 2, baseY - 40); g.lineTo(lx0 + 2, baseY); g.lineTo(lx0 - 50, baseY); g.closePath(); g.fill(); g.stroke();
+  text(g, 'ホッパー', lx0 - 26, baseY - 20, { size: 12, color: '#777' });
+  // stair plates: fixed (grey) and moving (green) alternate
+  const pw = 8 * S, sh = 21 * S * 0.62;
+  const plateX = j => lx0 + 6 + j * pw;
+  const fixedTop = j => baseY - 30 - (j + 1) * sh;
+  for (let j = 0; j < STEPS; j++) {
+    // moving plate j (below fixed plate j)
+    const mx = plateX(j) + 0, mTop = fixedTop(j) + sh + 4 - up * S * 0.62;
+    g.fillStyle = '#5fbf7a'; g.fillRect(mx, mTop, pw * 0.5 - 1, baseY - mTop);
+    g.fillStyle = '#9a9a9a';
+    const fx = plateX(j) + pw * 0.5, fTop = fixedTop(j);
+    g.fillRect(fx, fTop, pw * 0.5 - 1, baseY - fTop);
+  }
+  text(g, '灰＝固定板', plateX(2), baseY + 16, { size: 11, color: '#777' });
+  text(g, '緑＝可動板（主軸1回転で21mm上下）', plateX(5) + 40, baseY + 34, { size: 11, color: '#3c9a55' });
+  // rail
+  const rx0 = plateX(STEPS) + 2, ry0 = fixedTop(STEPS - 1) - 4, RS = 2.35, slope = Math.tan(15 * D2R);
+  const railPt = x => [rx0 + x * RS, ry0 + x * slope * RS];
+  g.lineWidth = 6; g.strokeStyle = '#5a7fd0';
+  g.beginPath(); g.moveTo(...railPt(0)); g.lineTo(...railPt(327)); g.stroke(); g.lineWidth = 1;
+  for (const [n, a, b, w] of SECTIONS) {
+    const [x1, y1] = railPt(a), [x2, y2] = railPt(b);
+    g.strokeStyle = '#fff'; g.lineWidth = 2; g.beginPath(); g.moveTo(x1, y1 - 4); g.lineTo(x1, y1 + 4); g.stroke(); g.lineWidth = 1;
+    const xm = (x1 + x2) / 2, ym = (y1 + y2) / 2;
+    text(g, n, xm, ym - 22, { size: 13, w: 'bold', color: n in mColor ? mColor[n] : (n === '規格外' ? mColor.X : '#555') });
+    text(g, `スリット ${w}`, xm, ym - 8, { size: 10.5, color: '#666' });
+    if (n !== '入口') {
+      // chute arrow
+      g.strokeStyle = '#ccc'; g.setLineDash([4, 4]); g.beginPath(); g.moveTo(xm, ym + 14); g.lineTo(xm, ym + 52); g.stroke(); g.setLineDash([]);
+      const dest = n === 'M2' || n === '規格外' ? 'カップ' : `レーン${n}`;
+      text(g, `▼ ${dest}`, xm, ym + 64, { size: 12, color: '#444' });
+      text(g, `${flowCount[n] || 0} 本`, xm, ym + 82, { size: 12, color: '#888' });
+    }
+  }
+  text(g, '直径選別レール（15°下り、V溝の底にスリット）', railPt(160)[0] + 60, railPt(160)[1] - 48, { size: 12, color: '#5a7fd0' });
+  // screws
+  for (const s of flowScrews) {
+    const col = mColor[s.m], hd = HEAD_D[s.m] * 1.6;
+    let x, y, a = 1;
+    if (s.x === null) {
+      const j = s.step;
+      if (j === 0) { x = lx0 - 14 + s.jit * 10; y = baseY - 46; }
+      else {
+        // riding the moving plate upward during the up stroke
+        const yFrom = fixedTop(j - 1), yTo = fixedTop(j);
+        const prog = j === STEPS ? 1 : 1;
+        x = plateX(j - 1) + pw * 0.5 + 4; y = yTo - 4;
+        if (lifterUp(phi) < 0.98 && phi % 360 > 0 && phi % 360 < 180) { y = yFrom + (yTo - yFrom) * lifterUp(phi) - 4; }
+      }
+    } else {
+      [x, y] = railPt(Math.min(s.x, s.xd)); y -= 4;
+      if (s.fall !== null) { y += s.fall * s.fall * 70 + 6; a = Math.max(0, 1 - s.fall / 0.8); }
+    }
+    g.globalAlpha = a;
+    g.fillStyle = col; g.fillRect(x - hd / 2, y - 3, hd, 4);
+    g.fillRect(x - 1, y + 1, 2.4, s.fall !== null ? 14 : 9);
+    g.globalAlpha = 1;
+  }
+  // legend
+  let lx = 820;
+  for (const m of ['M2', 'M3', 'M4', 'M5', 'M6', 'X']) {
+    g.fillStyle = mColor[m]; g.fillRect(lx, 22, 12, 12);
+    text(g, m === 'X' ? '規格外' : m, lx + 16, 28, { align: 'left', size: 12 }); lx += m === 'X' ? 60 : 46;
+  }
+}
+
+// ---------------------------------------------------------------- 2. lane top view
+function drawTop(disc) {
+  const [c, g] = ctxOf('cTop');
+  g.clearRect(0, 0, c.width, c.height);
+  const cx = c.width / 2, cy = c.height / 2 + 6, s = 3.05;
+  const P = (th, r) => [cx + r * s * Math.cos((90 + th) * D2R), cy - r * s * Math.sin((90 + th) * D2R)];
+  const arc = (r, a0, a1) => { g.arc(cx, cy, r * s, -(90 + a0) * D2R, -(90 + a1) * D2R, true); };
+  // bins
+  for (let k = 0; k < 10; k++) {
+    const e0 = BIN_EDGES[k], e1 = BIN_EDGES[k + 1];
+    g.beginPath(); arc(BIN_R1, e0, e1); arc(BIN_R0, e1, e0); g.closePath();
+    g.fillStyle = k % 2 ? '#eef1f6' : '#e4e9f1'; g.fill(); g.strokeStyle = '#c9d0dc'; g.stroke();
+    for (const d of binDots[k]) {
+      const [x, y] = P(d.th, d.r); g.fillStyle = lenColor(d.L, 0.85);
+      g.beginPath(); g.arc(x, y, 3.2, 0, 7); g.fill();
+    }
+    const [tx, ty] = P((e0 + e1) / 2, BIN_R1 + 6);
+    text(g, BIN_LABEL[k], tx, ty, { size: 11.5, w: 'bold', color: '#445' });
+    const [nx, ny] = P((e0 + e1) / 2, BIN_R1 - 5);
+    text(g, bins[k] ? `${bins[k]}` : '', nx, ny, { size: 10, color: '#778' });
+  }
+  // hopper sector
+  g.beginPath(); arc(54, -HOPPER_HALF, HOPPER_HALF); arc(24, HOPPER_HALF, -HOPPER_HALF); g.closePath();
+  g.fillStyle = 'rgba(240,200,120,0.18)'; g.fill(); g.strokeStyle = '#d8a440'; g.lineWidth = 2; g.stroke(); g.lineWidth = 1;
+  const [hx, hy] = P(0, 62); text(g, 'ホッパー（ここでスリットに入る）', hx, hy - 10, { size: 12, w: 'bold', color: '#b8862a' });
+  text(g, '回転 ↺', ...P(-55, 70), { size: 12, color: '#999' });
+  // disc
+  g.beginPath(); g.arc(cx, cy, R_DISC * s, 0, 7); g.fillStyle = 'rgba(150,160,170,0.35)'; g.fill();
+  g.strokeStyle = '#8a95a0'; g.stroke();
+  for (let i = 0; i < N_SLOTS; i++) {
+    const th = slotTheta(i, disc);
+    const [x0, y0] = P(th, SLOT_R0), [x1, y1] = P(th, R_DISC + 0.5);
+    g.strokeStyle = '#fcfcfb'; g.lineWidth = 3.6 * s * 0.55; g.lineCap = 'round';
+    g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1, y1); g.stroke(); g.lineCap = 'butt'; g.lineWidth = 1;
+  }
+  g.beginPath(); g.arc(cx, cy, 24 * s, 0, 7); g.fillStyle = 'rgba(140,150,160,0.5)'; g.fill();
+  text(g, '円盤', cx, cy, { size: 12, color: '#556' });
+  // fences
+  for (let k = 0; k < 10; k++) {
+    const r0 = k < 9 ? FR0 : SWEEP_R0;
+    g.strokeStyle = k < 9 ? '#d9452b' : '#8b1d0e'; g.lineWidth = 3;
+    g.beginPath();
+    for (let j = 0; j <= 16; j++) {
+      const r = r0 + (FR1 - r0) * j / 16, th = fenceA0(k) + Math.log(r / r0) / Math.tan(GAMMA * D2R) / D2R;
+      const [x, y] = P(th, r); j ? g.lineTo(x, y) : g.moveTo(x, y);
+    }
+    g.stroke(); g.lineWidth = 1;
+  }
+  text(g, 'スイーパー', ...P(fenceA0(9) + 6, 33), { size: 10.5, color: '#8b1d0e' });
+  text(g, 'フェンス', ...P(fenceA0(0) + 4, 31), { size: 10.5, color: '#d9452b' });
+  // screws
+  for (let i = 0; i < N_SLOTS; i++) {
+    const sl = slots[i]; if (!sl.s) continue;
+    const th = slotTheta(i, disc), sc = sl.s;
+    const r = sc.push === null ? sc.r : sc.rPush;
+    const [x, y] = P(th, r);
+    const lift = Math.max(0, sc.L - depth(th));
+    if (lift > 0.3 && sc.push === null || sc.push !== null) {
+      g.beginPath(); g.arc(x, y, 5.5 / 2 * s + 3, 0, 7); g.fillStyle = 'rgba(255,255,255,0.95)'; g.fill();
+      g.strokeStyle = sc.push !== null ? '#d9452b' : '#999'; g.stroke();
+    }
+    g.beginPath(); g.arc(x, y, 5.5 / 2 * s, 0, 7); g.fillStyle = lenColor(sc.L); g.fill();
+    g.fillStyle = '#fff'; g.beginPath(); g.arc(x, y, 1.4, 0, 7); g.fill();
+  }
+  for (const f of falling) {
+    const [x, y] = P(f.th, 56 + f.t * 12);
+    g.globalAlpha = 1 - f.t / 0.45;
+    g.beginPath(); g.arc(x, y, 5.5 / 2 * s * (1 - f.t), 0, 7); g.fillStyle = lenColor(f.L); g.fill();
+    g.globalAlpha = 1;
+  }
+}
+
+// ---------------------------------------------------------------- 3. unrolled side view
+function drawUnroll(disc) {
+  const [c, g] = ctxOf('cUnroll');
+  g.clearRect(0, 0, c.width, c.height);
+  const x0 = 50, x1 = c.width - 20, t0 = -HOPPER_HALF, t1 = 340;
+  const X = th => x0 + (th - t0) / (t1 - t0) * (x1 - x0);
+  const zTop = 92, S = 3.4;                 // y of disc top, px per mm
+  const Z = z => zTop - z * S;
+  // floor
+  g.beginPath(); g.moveTo(X(t0), Z(-62));
+  for (let th = t0; th <= t1; th += 0.5) g.lineTo(X(th), Z(-depth(th)));
+  g.lineTo(X(t1), Z(-62)); g.closePath(); g.fillStyle = '#d6d6d2'; g.fill(); g.strokeStyle = '#9b9b96'; g.stroke();
+  text(g, '動かない段付きの床（右へ行くほど高い）', X(250), Z(-58), { size: 12, color: '#666' });
+  // bins
+  for (let k = 0; k < 10; k++) {
+    const a = Math.max(BIN_EDGES[k], t0), b = Math.min(BIN_EDGES[k + 1], t1);
+    text(g, BIN_LABEL[k], X((BIN_EDGES[k] + BIN_EDGES[k + 1]) / 2), c.height - 14, { size: 11.5, w: 'bold', color: '#445' });
+    g.strokeStyle = '#ccd'; g.beginPath(); g.moveTo(X(a), c.height - 26); g.lineTo(X(a), c.height - 4); g.stroke();
+  }
+  text(g, 'ビン →', x0 - 22, c.height - 14, { size: 11, color: '#888' });
+  // hopper
+  g.fillStyle = 'rgba(240,200,120,0.25)'; g.fillRect(X(-HOPPER_HALF), 4, X(HOPPER_HALF) - X(-HOPPER_HALF), Z(0) - 4);
+  text(g, 'ホッパー', X(0), 30, { size: 12, w: 'bold', color: '#b8862a' });
+  // disc band
+  g.fillStyle = '#9aa5b0'; g.fillRect(X(t0), Z(0), X(t1) - X(t0), 5.5 * S);
+  text(g, '円盤', x0 - 24, Z(-2.7), { size: 11, color: '#556' });
+  // fences
+  for (let k = 0; k < 10; k++) {
+    const a = fenceA0(k), zb = k < 9 ? HEAD_H + FENCE_GAP : 1.0;
+    g.fillStyle = k < 9 ? '#d9452b' : '#8b1d0e';
+    g.fillRect(X(a), Z(zb + 10), X(a + 5) - X(a), (10) * S);
+    if (k < 9) text(g, `≥${(THRESH[k] - LIFT_TRIG + FENCE_GAP).toFixed(1)}`, X(a + 2.5), Z(zb + 13), { size: 10, color: '#d9452b' });
+  }
+  text(g, 'フェンス（持ち上がった頭だけ当たる）。数字＝この長さ以上を拾う', X(150), 11, { size: 12, color: '#d9452b' });
+  // dashed line: top of an unlifted head
+  g.setLineDash([3, 4]); g.strokeStyle = '#bbb'; g.beginPath(); g.moveTo(X(t0), Z(HEAD_H)); g.lineTo(X(t1), Z(HEAD_H)); g.stroke(); g.setLineDash([]);
+  // screws
+  const drawScrew = (th, L, lift, alpha, dy = 0) => {
+    const x = X(th);
+    g.globalAlpha = alpha;
+    g.strokeStyle = lenColor(L); g.lineWidth = 3 * S * 0.6;
+    g.beginPath(); g.moveTo(x, Z(lift) + dy); g.lineTo(x, Z(lift - L) + dy); g.stroke(); g.lineWidth = 1;
+    g.fillStyle = lenColor(L); g.fillRect(x - 5.5 * S / 2 * 0.75, Z(lift + HEAD_H) + dy, 5.5 * S * 0.75, HEAD_H * S);
+    g.globalAlpha = 1;
+  };
+  for (let i = 0; i < N_SLOTS; i++) {
+    const sl = slots[i]; if (!sl.s) continue;
+    const th = norm(slotTheta(i, disc)); if (th > t1) continue;
+    const L = sl.s.L, lift = Math.max(0, L - depth(th));
+    if (sl.s.push === null) drawScrew(th, L, lift, 1);
+    else drawScrew(th, L, lift, Math.max(0.15, 1 - (th - sl.s.push) / 17));
+    if (sl.s.push === null && th > 10) text(g, `${L}`, X(th), Z(lift + HEAD_H + 3.2), { size: 9.5, color: '#666' });
+  }
+  for (const f of falling) {
+    const th = norm(f.th);
+    drawScrew(th, f.L, 0, Math.max(0, 1 - f.t / 0.45), f.t * f.t * 500);
+  }
+}
+
+// ---------------------------------------------------------------- 4. drive
+function drawDrive(disc) {
+  const [c, g] = ctxOf('cDrive');
+  g.clearRect(0, 0, c.width, c.height);
+  const p = phi * D2R;
+  // --- left: shaft cross-section with eccentric + scotch yoke (Y horizontal, Z up)
+  {
+    const cx = 170, cy = 190, s = 6;
+    const ey = ECC * Math.sin(p), ez = ECC * Math.cos(p);      // eccentric centre
+    // yoke frame (moves with ey only)
+    const fx = cx + ey * s;
+    g.strokeStyle = '#3c9a55'; g.lineWidth = 4 * s * 0.5;
+    g.strokeRect(fx - (12.2 + 2) * s, cy - (17.5 + 2) * s, (24.4 + 4) * s, (35 + 4) * s);
+    g.lineWidth = 1;
+    // push rod
+    g.fillStyle = '#5fbf7a'; g.fillRect(fx + 14.2 * s, cy + 17 * s, 120, 6 * s * 0.6);
+    text(g, '押し棒 →', fx + 14.2 * s + 70, cy + 17 * s + 24, { size: 12, color: '#3c9a55' });
+    // eccentric
+    g.beginPath(); g.arc(cx + ey * s, cy - ez * s, 12 * s, 0, 7); g.fillStyle = 'rgba(240,140,30,0.85)'; g.fill();
+    // shaft
+    g.beginPath(); g.arc(cx, cy, 4 * s, 0, 7); g.fillStyle = '#777'; g.fill();
+    g.strokeStyle = '#fff'; g.lineWidth = 2; g.beginPath(); g.moveTo(cx, cy);
+    g.lineTo(cx + 4 * s * Math.sin(p), cy - 4 * s * Math.cos(p)); g.stroke(); g.lineWidth = 1;
+    text(g, '主軸の断面', cx, 28, { size: 13, w: 'bold' });
+    text(g, '偏心カム', cx - 115, cy - 110, { size: 12, color: '#c87010' });
+    text(g, 'ヨーク枠（左右だけ動く）', cx, cy + 150, { size: 12, color: '#3c9a55' });
+  }
+  // --- middle: lifter eccentric + comb
+  {
+    const cx = 470, cy = 270, s = 2.6, r = 10.5;
+    const ez = -r * Math.cos(p), ey = r * Math.sin(p);
+    const up = lifterUp(phi) * 21;
+    // comb block
+    g.fillStyle = '#5fbf7a'; g.fillRect(cx - 40, cy - 190 - up * s, 80, 30);
+    text(g, '可動板', cx, cy - 175 - up * s, { size: 12, color: '#fff', w: 'bold' });
+    g.strokeStyle = '#bbb'; g.setLineDash([3, 3]); g.strokeRect(cx - 40, cy - 190, 80, 30); g.setLineDash([]);
+    // strap / rod
+    g.strokeStyle = '#d9452b'; g.lineWidth = 6;
+    g.beginPath(); g.moveTo(cx + ey * s, cy - ez * s); g.lineTo(cx, cy - 160 - up * s); g.stroke(); g.lineWidth = 1;
+    g.beginPath(); g.arc(cx + ey * s, cy - ez * s, 21 * s, 0, 7); g.strokeStyle = '#d9452b'; g.lineWidth = 3; g.stroke(); g.lineWidth = 1;
+    g.beginPath(); g.arc(cx + ey * s, cy - ez * s, 17 * s, 0, 7); g.fillStyle = 'rgba(240,140,30,0.85)'; g.fill();
+    g.beginPath(); g.arc(cx, cy, 4 * s, 0, 7); g.fillStyle = '#777'; g.fill();
+    text(g, 'リフター用の偏心カム', cx, 28, { size: 13, w: 'bold' });
+    text(g, `上下 ${up.toFixed(1)} / 21 mm`, cx, cy + 80, { size: 12, color: '#666' });
+  }
+  // --- right: lever + ratchet (top view)
+  {
+    const cx = 870, cy = 175, s = 4.4;
+    const lev = leverAngle(phi), rat = disc;
+    // ratchet
+    g.save(); g.translate(cx, cy); g.rotate(-rat * D2R);
+    g.beginPath();
+    for (let i = 0; i < 24; i++) {
+      const a = i * 15;
+      const pts = [[19.5, a - 0.01], [23, a], [22.3, a + 3], [21.6, a + 6], [20.9, a + 9], [20.2, a + 12]];
+      for (const [r, d] of pts) g.lineTo(r * s * Math.cos(-d * D2R), r * s * Math.sin(-d * D2R));
+    }
+    g.closePath(); g.fillStyle = '#5a7fd0'; g.fill();
+    g.beginPath(); g.arc(0, 0, 12 * s, 0, 7); g.fillStyle = '#8fa8e0'; g.fill();
+    g.strokeStyle = '#fff'; g.lineWidth = 3; g.beginPath(); g.moveTo(0, 0); g.lineTo(0, -16 * s); g.stroke(); g.lineWidth = 1;
+    g.restore();
+    // lever (arm towards screen-right = +X), rotates by lev (CCW = screen up)
+    g.save(); g.translate(cx, cy); g.rotate(-lev * D2R);
+    g.fillStyle = 'rgba(240,140,30,0.55)';
+    g.beginPath(); g.arc(0, 0, 16 * s, 0, 7); g.fill();
+    g.fillRect(10 * s, -10 * s, 27 * s, 28 * s * 0.75);
+    // drive pawl: beam + nose at angle 0 (screen right), nose face on y = 0
+    g.fillStyle = '#c87010';
+    g.fillRect(24.2 * s, -21 * s, 1.2 * s, 21 * s);
+    g.beginPath(); g.moveTo(20.2 * s, 0); g.lineTo(25.2 * s, 0); g.lineTo(25.2 * s, 4.5 * s); g.lineTo(22.7 * s, 4.5 * s); g.closePath(); g.fill();
+    g.restore();
+    // anti-back pawl (fixed) at 180
+    g.save(); g.translate(cx, cy); g.rotate(Math.PI);
+    g.fillStyle = '#444'; g.fillRect(24.2 * s, -21 * s, 1.2 * s, 21 * s);
+    g.beginPath(); g.moveTo(20.2 * s, 0); g.lineTo(25.2 * s, 0); g.lineTo(25.2 * s, 4.5 * s); g.lineTo(22.7 * s, 4.5 * s); g.closePath(); g.fill();
+    g.restore();
+    // push rod + pin (moves along screen vertical = Y)
+    const py = cy - ECC * Math.sin(p) * s, px = cx + LEVER_R * s;
+    g.fillStyle = '#5fbf7a'; g.fillRect(px - 4 * s, py, 8 * s, c.height - py);
+    g.beginPath(); g.arc(px, py, 2.5 * s, 0, 7); g.fillStyle = '#2d7a43'; g.fill();
+    // rubber band
+    const lh = [34 * Math.cos(-lev * D2R) - (-6.5) * Math.sin(-lev * D2R), 34 * Math.sin(-lev * D2R) + (-6.5) * Math.cos(-lev * D2R)];
+    g.strokeStyle = '#b5651d'; g.setLineDash([2, 2]); g.beginPath();
+    g.moveTo(cx + lh[0] * s, cy + lh[1] * s); g.lineTo(px, py + 40 * s * 0.5); g.stroke(); g.setLineDash([]);
+    text(g, 'ラチェットとレバー（上から）', cx, 22, { size: 13, w: 'bold' });
+    text(g, `レバー ${lev >= 0 ? '+' : ''}${lev.toFixed(1)}°`, cx - 150, cy - 120, { size: 12, color: '#c87010' });
+    text(g, `円盤 ${(rat % 360).toFixed(0)}°（1回転で15°）`, cx - 150, cy - 100, { size: 12, color: '#5a7fd0' });
+    text(g, '送り爪', cx + 135, cy - 70, { size: 11.5, color: '#c87010' });
+    text(g, '逆転防止爪', cx - 140, cy + 70, { size: 11.5, color: '#444' });
+    text(g, '輪ゴム', px + 60, py + 20, { size: 11.5, color: '#b5651d' });
+  }
+}
+
+// ---------------------------------------------------------------- loop
+function frame(t) {
+  if (lastT === null) lastT = t;
+  let dt = Math.min(0.05, (t - lastT) / 1000); lastT = t;
+  if (playing) {
+    // integrate in small steps so the lane logic never skips a station
+    const n = Math.max(1, Math.ceil(dt * speed * 360 / 4));
+    for (let i = 0; i < n; i++) {
+      phi += dt / n * speed * 360;
+      stepLane(discAngle(phi), dt / n);
+      stepFlow(dt / n);
+    }
+  }
+  const disc = discAngle(phi);
+  document.getElementById('rpm').textContent = `主軸 ${(speed * 60).toFixed(0)} rpm 相当`;
+  drawFlow(); drawTop(disc); drawUnroll(disc); drawDrive(disc);
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

@@ -1,0 +1,15 @@
+lane M6  mu=0.35  rpm=30  screws=24  sim 108s  wall 566s
+correct 13/24   max disc lag 377.0 deg (torque limit 0.1 N*m)
+  L=   6  expect     -9  ->  none, none
+  L=   8  expect     -9  ->  none, none
+  L=  10  expect  10-14  ->  10-14, none
+  L=  12  expect  10-14  ->  10-14, none
+  L=  16  expect  15-18  ->  15-18, none
+  L=  20  expect  19-22  ->  19-22, none
+  L=  25  expect  23-27  ->  23-27, 23-27
+  L=  30  expect  28-32  ->  28-32, none
+  L=  35  expect  33-37  ->  33-37, 38-42
+  L=  40  expect  38-42  ->  38-42, none
+  L=  45  expect  43-47  ->  43-47, 43-47
+  L=  50  expect    48+  ->  48+, 48+
+recorded ../viewer/simdata/M6_pads.json 3241 frames

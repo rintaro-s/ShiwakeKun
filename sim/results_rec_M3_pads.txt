@@ -1,0 +1,15 @@
+lane M3  mu=0.35  rpm=30  screws=24  sim 79s  wall 216s
+correct 23/24   max disc lag 12.2 deg (torque limit 0.1 N*m)
+  L=   6  expect     -9  ->  carried@332, -9
+  L=   8  expect     -9  ->  -9, -9
+  L=  10  expect  10-14  ->  10-14, 10-14
+  L=  12  expect  10-14  ->  10-14, 10-14
+  L=  16  expect  15-18  ->  15-18, 15-18
+  L=  20  expect  19-22  ->  19-22, 19-22
+  L=  25  expect  23-27  ->  23-27, 23-27
+  L=  30  expect  28-32  ->  28-32, 28-32
+  L=  35  expect  33-37  ->  33-37, 33-37
+  L=  40  expect  38-42  ->  38-42, 38-42
+  L=  45  expect  43-47  ->  43-47, 43-47
+  L=  50  expect    48+  ->  48+, 48+
+recorded ../viewer/simdata/M3_pads.json 2356 frames
